@@ -31,10 +31,38 @@ export function isAmazonOrderLine(text) {
 }
 
 function marketplace(text, tracking) {
+  if (/\bmercado\s+(?:livre|envios)\b/.test(fold(text)) ||
+      (/\bvenda\s*:\s*\d{12,18}\b/i.test(text) && /\bcidade\s+de\s+destino\b/i.test(text))) return 'Mercado Livre';
   if (/\b(?:amzl|amazon(?:\s+logistics)?)\b/i.test(text) ||
       amazonTracking.test(tracking) || amazonOrder.test(text)) return 'Amazon';
   if (/\bsh[o0]pee\b/i.test(text) || shopeeTracking.test(tracking)) return 'Shopee';
   return '';
+}
+
+function mercadoLivreFields(lines, barcodes, codes) {
+  const numericTracking = (value) => /^\d{11}$/.test(value) ? value : '';
+  const sale = findPrintedField(lines, /^venda\s*[:#–-]?\s*/,
+    value => value.match(/^(?:\d[ \t]*){14,18}(?!\d)/)?.[0].replace(/\s/g, '') || '', true);
+  const postalIndex = lines.findLastIndex(line => /^cep\b/.test(line.key) && labelPostalCode(line.text));
+  const end = postalIndex < 0 ? lines.findLastIndex(line => /^cidade\s+de\s+destino\b/.test(line.key)) : postalIndex;
+  const block = end < 0 ? [] : lines.slice(Math.max(0, end - 7), end);
+  const address = block.findLastIndex(line => addressLabel.test(line.key) || isStreet(line));
+  const buyer = (address < 0 ? [] : block.slice(0, address)).reverse()
+    .map(line => line.text.replace(/\s*\([\p{L}\d_-]+\)\s*$/u, '').trim())
+    .find(name => looksLikeBuyerName(name) && /\s/.test(name) && !/^cidade\b|^agencia\b/.test(fold(name))) || '';
+  const printed = lines.find(line => numericTracking(line.text.replace(/\s+/g, '')))?.text.replace(/\s+/g, '');
+  let qrTracking = '';
+  for (const code of codes) {
+    try {
+      const payload = JSON.parse(code);
+      qrTracking = numericTracking(String(payload?.shipment_id ?? payload?.id ?? ''));
+    } catch { qrTracking = numericTracking(code); }
+    if (qrTracking) break;
+  }
+  return {
+    buyer, order_ref: sale, postal_code: postalIndex < 0 ? '' : labelPostalCode(lines[postalIndex].text),
+    tracking: barcodes.find(numericTracking) || printed || qrTracking,
+  };
 }
 
 export function labelSection(text) {
@@ -242,6 +270,7 @@ export function extractLabel(text, qr, { qrValues = [], barcodes = [] } = {}) {
   const platform = marketplace(text, tracking);
   return {
     buyer, address, invoice: invoice || key.slice(25, 34), tracking, platform, qr, ocr: text,
-    ...shippingFields(lines, address, key, platform)
+    ...shippingFields(lines, address, key, platform),
+    ...(platform === 'Mercado Livre' ? mercadoLivreFields(lines, barcodes, [qr, ...qrValues]) : {})
   };
 }

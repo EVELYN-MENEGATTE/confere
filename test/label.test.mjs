@@ -48,3 +48,24 @@ test('distingue a impressão dos demais dados da etiqueta', () => {
   assert.equal(result.printed_at, '12/12/2026 12:29:54');
   assert.equal(extractLabel('Impressão: 31/02/2026', '').printed_at, '');
 });
+
+test('lê o bloco de entrega do Mercado Livre e ignora o CEP de origem', () => {
+  const text = [
+    'Remetente de Teste #181514145', 'R. das Caixas 2143 Hauer', 'Curitiba BR-PR 81630230',
+    'Venda: 20000 03613104750 SKU: ALS1-0002', 'AGÊNCIA MERCADO LIVRE',
+    '413999 35615', 'SMN1_B 03:00', 'QUI 02/06/2022 NF: 13614',
+    'Mariana da Silva Fernandes', '(MARIANADASILVA)',
+    'Endereço: Rua Santa Teresa SN, zona rural', 'CEP: 65715000',
+    'Cidade de destino: Lago da Pedra, Maranhão',
+  ].join('\n');
+  const result = extractLabel(text, '');
+  assert.equal(result.platform, 'Mercado Livre');
+  assert.equal(result.buyer, 'Mariana da Silva Fernandes');
+  assert.equal(result.order_ref, '2000003613104750');
+  assert.equal(result.tracking, '41399935615');
+  assert.equal(result.postal_code, '65715-000');
+  assert.equal(result.invoice_key, '');
+  assert.equal(result.printed_at, '');
+  const withoutPrintedCode = text.replace('413999 35615', '');
+  assert.equal(extractLabel(withoutPrintedCode, '', { qrValues: ['{"id":"41399935615"}'] }).tracking, '41399935615');
+});

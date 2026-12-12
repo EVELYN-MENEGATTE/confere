@@ -1,6 +1,6 @@
 # Confere
 
-Conferência de pedidos em português. O painel web guarda a foto da etiqueta e sugere campos editáveis: destinatário, CEP, número do pedido, rastreio, chave de acesso da NF-e, impressão no UpSeller e plataforma. O leitor reconhece etiquetas da Amazon e da Shopee. A plataforma pode ser confirmada ou corrigida junto com os demais dados. O servidor também registra a data e a hora do cadastro.
+Conferência de pedidos em português. O painel web guarda a foto da etiqueta e sugere campos editáveis: destinatário, CEP, número do pedido, rastreio, chave de acesso da NF-e, impressão no UpSeller e plataforma. O leitor reconhece etiquetas da Amazon, da Shopee e do Mercado Livre. A plataforma pode ser confirmada ou corrigida junto com os demais dados. O servidor também registra a data e a hora do cadastro.
 
 ## Cadastro em lote
 
@@ -29,6 +29,10 @@ O Worker em `cloudflare/worker.mjs` atende o painel web. No Cloudflare, a leitur
 - A retenção de 60 dias é marcada por padrão. Os pedidos expiram na data calculada e uma tarefa horária remove os registros e os anexos vencidos. Rascunhos expiram após 24 horas de inatividade.
 - A versão gratuita reserva até 850 MB para anexos. Cada foto pode ter até 12 MB e cada vídeo até 90 MB. O limite total de espaço e as cotas do Cloudflare Free se aplicam ao conjunto de pedidos. O navegador comprime os vídeos gravados no painel e tenta converter os vídeos importados em navegadores com suporte a WebCodecs.
 - O armazenamento opcional no Supabase descrito abaixo está disponível na instalação Docker.
+
+### Publicação pela branch principal
+
+Em **Settings → Builds** do Worker `confere`, conecte `EVELYN-MENEGATTE/confere` e selecione `main` como branch de produção. Use `node cloudflare/deploy.mjs` como comando de deploy e deixe o comando de build vazio. O Cloudflare Builds deve fornecer `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_API_TOKEN` com acesso de escrita ao Worker. O script exige que o vínculo com o banco e o segredo do login já existam, preserva ambos e atualiza a revisão servida para o commit do build.
 
 ## Hospedar com Docker
 
