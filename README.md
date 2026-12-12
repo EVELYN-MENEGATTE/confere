@@ -28,7 +28,8 @@ O Worker em `cloudflare/worker.mjs` atende o painel web. No Cloudflare, a leitur
 - Defina `CONFERE_REVISION` com o commit publicado no GitHub, `CONFERE_USER` com o usuário definido pelo administrador e `CONFERE_PASSWORD` como segredo do Worker. O Worker serve os arquivos web do commit configurado, com cache, e encaminha apenas os caminhos públicos fixos. A API exige sessão.
 - A retenção de 60 dias é marcada por padrão. Os pedidos expiram na data calculada e uma tarefa horária remove os registros e os anexos vencidos. Rascunhos expiram após 24 horas de inatividade.
 - A versão gratuita reserva até 850 MB para anexos. Cada foto pode ter até 12 MB e cada vídeo até 90 MB. O limite total de espaço e as cotas do Cloudflare Free se aplicam ao conjunto de pedidos. O navegador comprime os vídeos gravados no painel e tenta converter os vídeos importados em navegadores com suporte a WebCodecs.
-- O armazenamento opcional no Supabase descrito abaixo está disponível na instalação Docker.
+- Defina `SUPABASE_URL` e salve `SUPABASE_SECRET_KEY` como segredo do Worker para armazenar novas mídias no Supabase. A configuração também aceita `SUPABASE_SERVICE_ROLE_KEY` para uma chave legada. O primeiro envio cria o bucket privado `confere-media` se ele ainda não existir. Para escolher outro bucket privado, defina `SUPABASE_BUCKET`.
+- Com o Supabase configurado, cada vídeo pode ter até 50 MB. O Worker continua autorizando a visualização dos arquivos pelo login do Confere. A limpeza horária remove os objetos vencidos do bucket. Mantenha as credenciais do mesmo projeto e bucket para preservar o acesso às mídias já gravadas nele. Os arquivos anteriormente gravados no Cloudflare continuam acessíveis.
 
 ### Publicação pela branch principal
 

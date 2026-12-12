@@ -27,7 +27,8 @@ const metadata = {
   compatibility_date: '2026-12-12',
   keep_bindings: ['secret_text', 'durable_object_namespace'],
   bindings: [
-    { name: 'CONFERE_USER', type: 'plain_text', text: username },
+    ...bindings.filter(item => item.type === 'plain_text' && item.name !== 'CONFERE_REVISION')
+      .map(({ name, type, text }) => ({ name, type, text })),
     { name: 'CONFERE_REVISION', type: 'plain_text', text: revision },
   ],
   observability: {
@@ -39,7 +40,7 @@ const metadata = {
 };
 const form = new FormData();
 form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
-for (const name of ['worker.mjs', 'orders.mjs']) {
+for (const name of ['worker.mjs', 'orders.mjs', 'supabase.mjs']) {
   const code = await readFile(new URL(name, import.meta.url));
   form.append(name, new Blob([code], { type: 'application/javascript+module' }), name);
 }

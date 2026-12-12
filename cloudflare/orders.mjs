@@ -1,3 +1,5 @@
+import { SUPABASE_FILE_LIMIT, supabaseStorage } from './supabase.mjs';
+
 const DAY = 86_400_000;
 const RETENTION = 60 * DAY;
 const SESSION = 8 * 3600_000;
@@ -70,6 +72,10 @@ export class ConfereOrders {
         file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
         position INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY(file_id, position)
       );
+      CREATE TABLE IF NOT EXISTS remote_files (
+        id TEXT PRIMARY KEY, target TEXT NOT NULL, added_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS remote_targets ON remote_files(target, added_at);
       CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS rate (ip TEXT PRIMARY KEY, until INTEGER NOT NULL, attempts INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
@@ -89,8 +95,17 @@ export class ConfereOrders {
   }
 
   async alarm() {
-    this.purge(Date.now());
     await this.ctx.storage.setAlarm(Date.now() + 3600_000);
+    this.purge(Date.now());
+    const storage = supabaseStorage(this.env);
+    if (!storage) return;
+    const orphaned = this.sql.exec(`SELECT r.id FROM remote_files r LEFT JOIN files f ON f.id=r.id
+      WHERE r.target=? AND r.added_at<=? AND f.id IS NULL LIMIT 100`, storage.target, Date.now() - 180_000).toArray();
+    if (orphaned.length && await storage.remove(orphaned.map(item => item.id))) {
+      this.ctx.storage.transactionSync(() => {
+        for (const item of orphaned) this.sql.exec('DELETE FROM remote_files WHERE id=?', item.id);
+      });
+    }
   }
 
   async ensureAlarm() {
@@ -179,9 +194,10 @@ export class ConfereOrders {
       throw error('Formato indisponível. Use JPEG, MP4, MOV ou WebM.', 415);
     }
     const bytes = Number(request.headers.get('x-confere-bytes') || request.headers.get('content-length'));
-    const limit = kind === 'video' ? 90_000_000 : 12_000_000;
+    const storage = supabaseStorage(this.env);
+    const limit = kind === 'video' ? (storage ? SUPABASE_FILE_LIMIT : 90_000_000) : 12_000_000;
     if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > limit || !request.body) {
-      throw error(kind === 'video' ? 'O vídeo deve ter até 90 MB. Envie em trechos menores.' : 'A foto deve ter até 12 MB.', 413);
+      throw error(kind === 'video' ? `O vídeo deve ter até ${limit / 1_000_000} MB. Envie em trechos menores.` : 'A foto deve ter até 12 MB.', 413);
     }
     if (url.searchParams.get('draft') === '1' && row.number !== null) throw error('Este pedido já foi salvo.', 409);
     const submitted = url.searchParams.get('upload_id') || '';
@@ -193,10 +209,42 @@ export class ConfereOrders {
     if (total + bytes > MAX_STORAGE) throw error('O espaço gratuito de arquivos está cheio.', 507);
     const id = crypto.randomUUID();
     const name = take(url.searchParams.get('name'), 180) || (label ? 'Etiqueta' : kind === 'photo' ? 'Foto do produto' : 'Vídeo do produto');
-    this.sql.exec('INSERT INTO files VALUES (?,?,?,?,?,?,?,0,?)', id, row.id, kind, mime, name, bytes, Date.now(), retry);
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec('INSERT INTO files VALUES (?,?,?,?,?,?,?,0,?)', id, row.id, kind, mime, name, bytes, Date.now(), retry);
+      if (storage) this.sql.exec('INSERT INTO remote_files VALUES (?,?,?)', id, storage.target, Date.now());
+    });
     await this.ensureAlarm();
 
-    const reader = request.body.getReader();
+    try {
+      if (storage) {
+        try { await storage.put(id, mime, bytes, request.body); }
+        catch (cause) { console.error('confere storage', cause.message?.slice(0, 180)); throw error('Não foi possível enviar para o Supabase. Confira o acesso e o espaço do bucket.', 502); }
+      } else await this.writeParts(id, bytes, request.body);
+      let result = { id, type: kind, name, bytes };
+      this.ctx.storage.transactionSync(() => {
+        const order = this.lookup(row.id);
+        if (!order) throw error('Pedido não encontrado.', 404);
+        if (retry) {
+          const duplicate = this.first('SELECT id,kind,name,bytes FROM files WHERE order_id=? AND retry_id=? AND ready=1', row.id, retry);
+          if (duplicate) {
+            this.sql.exec('DELETE FROM files WHERE id=?', id);
+            result = { id: duplicate.id, type: duplicate.kind, name: duplicate.name, bytes: duplicate.bytes };
+            return;
+          }
+        }
+        if (label) this.sql.exec("DELETE FROM files WHERE order_id=? AND kind='label' AND ready=1", row.id);
+        this.sql.exec('UPDATE files SET ready=1 WHERE id=?', id);
+        if (order.number === null) this.sql.exec('UPDATE orders SET expires_at=? WHERE id=?', Date.now() + DAY, row.id);
+      });
+      return json(label ? { label_photo: id } : result, 201);
+    } catch (exception) {
+      this.sql.exec('DELETE FROM files WHERE id=?', id);
+      throw exception;
+    }
+  }
+
+  async writeParts(id, bytes, stream) {
+    const reader = stream.getReader();
     let remaining = bytes;
     let position = 0, used = 0;
     const buffer = new Uint8Array(Math.min(CHUNK, bytes));
@@ -220,31 +268,28 @@ export class ConfereOrders {
       }
       if (remaining) throw error('Envio incompleto. Tente novamente.');
       if (used) this.sql.exec('INSERT INTO parts VALUES (?,?,?)', id, position, buffer.buffer.slice(0, used));
-      let result = { id, type: kind, name, bytes };
-      this.ctx.storage.transactionSync(() => {
-        const order = this.lookup(row.id);
-        if (!order) throw error('Pedido não encontrado.', 404);
-        if (retry) {
-          const duplicate = this.first('SELECT id,kind,name,bytes FROM files WHERE order_id=? AND retry_id=? AND ready=1', row.id, retry);
-          if (duplicate) {
-            this.sql.exec('DELETE FROM files WHERE id=?', id);
-            result = { id: duplicate.id, type: duplicate.kind, name: duplicate.name, bytes: duplicate.bytes };
-            return;
-          }
-        }
-        if (label) this.sql.exec("DELETE FROM files WHERE order_id=? AND kind='label' AND ready=1", row.id);
-        this.sql.exec('UPDATE files SET ready=1 WHERE id=?', id);
-        if (order.number === null) this.sql.exec('UPDATE orders SET expires_at=? WHERE id=?', Date.now() + DAY, row.id);
-      });
-      return json(label ? { label_photo: id } : result, 201);
     } catch (exception) {
       await reader.cancel().catch(() => {});
-      this.sql.exec('DELETE FROM files WHERE id=?', id);
       throw exception;
     }
   }
 
-  download(request, file) {
+  async download(request, file) {
+    const remote = this.first('SELECT target FROM remote_files WHERE id=?', file.id);
+    if (remote) {
+      const storage = supabaseStorage(this.env);
+      if (storage?.target !== remote.target) throw error('O acesso ao projeto Supabase deste arquivo precisa ser configurado.', 503);
+      const result = await storage.read(file.id, request.method, request.headers.get('range')).catch(() => null);
+      if (!result || (!result.ok && result.status !== 416)) {
+        await result?.body?.cancel();
+        throw error(result?.status === 404 ? 'Anexo não encontrado.' : 'Não foi possível abrir este arquivo no Supabase.', result?.status === 404 ? 404 : 502);
+      }
+      const headers = new Headers({ ...privateHeaders, 'content-type': file.mime });
+      for (const name of ['content-length', 'content-range', 'accept-ranges']) {
+        if (result.headers.has(name)) headers.set(name, result.headers.get(name));
+      }
+      return new Response(request.method === 'HEAD' ? null : result.body, { status: result.status, headers });
+    }
     let start = 0, end = file.bytes - 1;
     const range = request.headers.get('range');
     const headers = new Headers({ ...privateHeaders, 'content-type': file.mime, 'accept-ranges': 'bytes' });
@@ -342,7 +387,7 @@ export class ConfereOrders {
           if (item) this.sql.exec('DELETE FROM files WHERE id=?', item.id);
           return json({ deleted: true });
         }
-        if (item && ['GET', 'HEAD'].includes(method)) return this.download(request, item);
+        if (item && ['GET', 'HEAD'].includes(method)) return await this.download(request, item);
         throw error('Anexo não encontrado.', 404);
       }
       if (row.number !== null && method === 'PATCH') {
