@@ -1,0 +1,896 @@
+const strokes = {
+  box: '<path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+  scan: '<path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M5 12h14"/>',
+  cloud: '<path d="M7 18h11a4 4 0 0 0 0-8h-1a5.5 5.5 0 0 0-10.6 1.4A3.3 3.3 0 0 0 7 18z"/>',
+  home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm6 11v-7h6v7"/>',
+  chevron: '<path d="m9 18 6-6-6-6"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.2"/><path d="m3 17 5-4 4 3 4-5 5 5"/>',
+  arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
+  filter: '<path d="M4 7h16M7 12h10m-7 5h4"/>',
+  lock: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/>',
+  camera: '<path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="3.2"/>',
+  video: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
+  x: '<path d="m6 6 12 12M6 18 18 6"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  exit: '<path d="M10 4H4v16h6m-1-8h11m-4-4 4 4-4 4"/>'
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${strokes[name] || ''}</svg>`;
+const $ = (selector, root = document) => root.querySelector(selector);
+function icons(root = document) {
+  root.querySelectorAll('[data-icon]').forEach(node => { node.innerHTML = icon(node.dataset.icon); });
+}
+const element = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const date = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const time = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const isToday = (stamp) => date.format(stamp) === date.format(Date.now());
+const normalized = (value) => value.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+const brNum = new Intl.NumberFormat('pt-BR');
+const orderNumber = (order) => '#' + String(order.number).padStart(4, '0');
+const sizeLabel = (size) => size >= 1_000_000 ? `${(size / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${brNum.format(Math.ceil(size / 1000))} KB`;
+const labelFields = ['buyer', 'tracking', 'invoice_key', 'printed_at', 'order_ref', 'postal_code', 'platform'];
+const attachmentCount = (order) => order.media.length + Number(Boolean(order.label_photo));
+const state = { view: 'overview', records: [], demo: false, locked: false, pending: 0 };
+const sections = ['overview', 'orders', 'new', 'detail', 'login'];
+const views = { overview: 'Visão geral', orders: 'Pedidos', new: 'Novo pedido', detail: 'Detalhes do pedido', login: 'Entrar' };
+
+function say(node, text, error = false) {
+  node.textContent = text;
+  node.classList.toggle('error', error);
+}
+async function api(path, { method = 'GET', body, headers = {} } = {}) {
+  const response = await fetch('/api' + path, {
+    method, cache: 'no-store', headers: { 'x-confere-web': '1', ...headers }, body
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    if (response.status === 401 && path !== '/session') show('login');
+    const error = new Error(data.error || 'O servidor não conseguiu concluir a operação.');
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+const send = (path, method, data) => api(path, { method, body: JSON.stringify(data), headers: { 'content-type': 'application/json' } });
+
+function rowFor(order, index) {
+  const row = element('tr');
+  const person = element('div', 'person');
+  const initials = order.buyer.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+  const identity = element('div');
+  const context = order.postal_code || 'Cadastro ' + orderNumber(order);
+  const desktopContext = [order.platform, context].filter(Boolean).join(' · ');
+  const mobileContext = [order.platform, order.order_ref || context].filter(Boolean).join(' · ');
+  identity.append(element('strong', '', order.buyer), element('small', 'desktop-order-context', desktopContext),
+    element('small', 'mobile-order-context', mobileContext));
+  person.append(element('span', 'avatar c' + index % 4, initials), identity);
+  const buyer = element('td');
+  buyer.append(person);
+  const timestamp = element('td', 'date-cell');
+  const [labelDate, labelTime] = (order.printed_at || '—').split(' ');
+  timestamp.append(element('span', '', labelDate));
+  if (labelTime) timestamp.append(element('small', '', labelTime));
+  const tracking = element('td', 'code', order.tracking || '—');
+  const reference = element('td', 'code order-reference', order.order_ref || '—');
+  if (order.order_ref) reference.title = order.order_ref;
+  const assets = element('td');
+  const count = element('span', 'files');
+  count.innerHTML = icon('image');
+  count.append(String(attachmentCount(order)));
+  count.setAttribute('aria-label', attachmentCount(order) + ' arquivos');
+  assets.append(count);
+  const buttonCell = element('td');
+  const button = element('button', 'icon-button');
+  button.type = 'button';
+  button.dataset.order = order.id;
+  button.setAttribute('aria-label', 'Abrir pedido ' + orderNumber(order));
+  button.innerHTML = icon('chevron');
+  buttonCell.append(button);
+  row.append(buyer, reference, tracking, timestamp, assets, buttonCell);
+  return row;
+}
+function renderList() {
+  const { records } = state;
+  const search = normalized($('#search').value.trim());
+  const filter = $('#filter').value;
+  const filtered = records.filter(order => {
+    const matches = normalized([order.buyer, order.tracking, order.invoice_key, order.order_ref, order.postal_code, order.platform, orderNumber(order)].join(' ')).includes(search);
+    return matches && ({ today: isToday(order.created_at), expiring: Boolean(order.expires_at), attached: attachmentCount(order) > 0 }[filter] ?? true);
+  });
+  const recent = state.view === 'overview' && !search && filter === 'all';
+  const visible = recent ? filtered.slice(0, 5) : filtered;
+  const rows = $('#rows');
+  rows.replaceChildren(...visible.map(rowFor));
+  if (!visible.length) {
+    const row = element('tr');
+    const cell = element('td', 'empty', search || filter !== 'all' ? 'Nenhum pedido encontrado.' : 'Nenhum pedido registrado.');
+    cell.colSpan = 6;
+    row.append(cell);
+    rows.append(row);
+  }
+  $('#total').textContent = brNum.format(records.length);
+  $('#today-count').textContent = brNum.format(records.filter(order => isToday(order.created_at)).length);
+  $('#media-count').textContent = brNum.format(records.reduce((total, order) => total + attachmentCount(order), 0));
+  $('#table-count').textContent = visible.length === filtered.length ? `${visible.length} ${visible.length === 1 ? 'pedido' : 'pedidos'}` : `${visible.length} de ${filtered.length} pedidos`;
+  $('#view-all').hidden = state.view !== 'overview';
+}
+async function loadOrders() {
+  state.records = await api('/orders');
+  renderList();
+}
+function show(view) {
+  state.view = view;
+  state.locked = view === 'login';
+  sections.forEach(section => {
+    $('#' + section).hidden = section !== view && !(view === 'overview' && section === 'orders');
+  });
+  document.querySelectorAll('.nav-link[data-view]').forEach(item => {
+    const active = item.dataset.view === view;
+    item.classList.toggle('active', active);
+    if (active) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+    item.disabled = state.locked;
+  });
+  $('#crumb').textContent = views[view];
+  $('#logout').hidden = state.locked || state.demo;
+  $('#order-title').textContent = view === 'orders' ? 'Todos os pedidos' : 'Pedidos recentes';
+  if (['orders', 'overview'].includes(view)) renderList();
+  window.scrollTo(0, 0);
+}
+
+function heading(title, description) {
+  const wrap = element('div', 'page-heading');
+  const back = element('button', 'text-button', '‹ Voltar aos pedidos');
+  back.dataset.view = 'orders';
+  wrap.append(back, element('h1', '', title), element('p', '', description));
+  return wrap;
+}
+function payload(form) {
+  const data = Object.fromEntries(new FormData(form));
+  data.autoDelete = form.elements.autoDelete.checked;
+  return data;
+}
+
+async function preparePhoto(blob, label = false) {
+  if (!globalThis.createImageBitmap) return blob;
+  let image;
+  try {
+    image = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    const scale = label ? Math.min(1, 3200 / Math.max(image.width, image.height)) : 1;
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    const context = canvas.getContext('2d', { alpha: false });
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    let output;
+    for (const quality of label ? [0.91] : [0.87, 0.77, 0.64, 0.52]) {
+      output = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (output && output.size <= 1_000_000) break;
+    }
+    return output && (output.size < blob.size || !blob.type.startsWith('image/')) ? output : blob;
+  } catch {
+    return blob;
+  } finally {
+    image?.close();
+  }
+}
+function showLabelPhoto(form, order) {
+  const card = $('.label-photo', form);
+  card.hidden = !order?.label_photo;
+  if (card.hidden) return;
+  const url = '/api/orders/' + order.id + '/label?v=' + encodeURIComponent(order.label_photo);
+  $('img', card).src = url;
+  $('button', card).onclick = () => openAsset(order, { type: 'photo', name: 'Foto da etiqueta', url });
+}
+
+let scanAudio;
+let scanSound;
+
+function prepareScanSound() {
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return;
+  try {
+    scanAudio ??= new Audio();
+    if (scanAudio.state !== 'running') scanAudio.resume().catch(() => {});
+    scanSound ??= fetch('/smoke-alarm-beep.mp3')
+      .then(response => {
+        if (!response.ok) throw new Error('Som da etiqueta indisponível.');
+        return response.arrayBuffer();
+      })
+      .then(bytes => scanAudio.decodeAudioData(bytes))
+      .catch(() => {
+        scanSound = null;
+        return null;
+      });
+  } catch {
+    // Audio support is optional for the scan workflow.
+  }
+}
+
+async function playScanSound() {
+  try {
+    const buffer = await scanSound;
+    if (!buffer || scanAudio.state !== 'running') return;
+    const source = scanAudio.createBufferSource();
+    const volume = scanAudio.createGain();
+    source.buffer = buffer;
+    volume.gain.value = .45;
+    source.connect(volume).connect(scanAudio.destination);
+    source.onended = () => {
+      source.disconnect();
+      volume.disconnect();
+    };
+    source.start();
+  } catch {
+    // The result is already visible even when audio playback is unavailable.
+  }
+}
+
+async function readLabel(form, file, order) {
+  if (form.dataset.scanning) return;
+  form.dataset.scanning = 'yes';
+  const result = $('.scan-result', form);
+  const submit = $('button[type="submit"]', form);
+  const before = payload(form);
+  const previousScan = form.previousScan || {};
+  submit.disabled = true;
+  say(result, 'Lendo a etiqueta e salvando a foto…');
+  try {
+    const image = file.size > 15_000_000 ? await preparePhoto(file, true) : file;
+    const data = await api('/orders/' + order.id + '/label', { method: 'POST', body: image });
+    order.label_photo = data.label_photo;
+    showLabelPhoto(form, order);
+    let missingFields = false;
+    const filled = {};
+    for (const key of labelFields) {
+      const field = form.elements[key];
+      const original = before[key];
+      if (field.value === original && (!original.trim() || original === previousScan[key])) {
+        field.value = data[key] || '';
+        filled[key] = field.value;
+      }
+      const needsReview = !field.value.trim();
+      field.classList.toggle('needs-review', needsReview);
+      if (needsReview) missingFields = true;
+    }
+    form.previousScan = filled;
+    const buyer = form.elements.buyer;
+    const buyerReview = $('.buyer-review', form);
+    const useReadName = $('button', buyerReview);
+    const differentName = Boolean(data.buyer && data.buyer !== buyer.value);
+    const uncertainName = Boolean(data.review?.buyerUnclear && data.buyer === buyer.value);
+    buyer.classList.toggle('needs-review', !buyer.value.trim() || uncertainName);
+    buyerReview.hidden = !differentName && !uncertainName;
+    useReadName.hidden = !differentName;
+    useReadName.dataset.buyer = differentName ? data.buyer : '';
+    say($('.message', buyerReview), differentName
+      ? `Nome lido na nova imagem: ${data.buyer}`
+      : uncertainName ? 'Confira a grafia do nome na etiqueta.' : '');
+    const n = labelFields.filter(key => data[key]).length;
+    if (!n) {
+      say(result, 'Foto salva no servidor. Não consegui ler os dados. Preencha os campos ou fotografe novamente.');
+    } else {
+      const missing = missingFields ? ' Complete os campos destacados.' : ' Confira os dados antes de salvar.';
+      say(result, 'Foto da etiqueta salva no servidor.' + missing);
+      void playScanSound();
+    }
+    return data;
+  } catch (error) {
+    say(result, error.message, true);
+  } finally {
+    submit.disabled = false;
+    delete form.dataset.scanning;
+  }
+}
+function makeForm(order, saved, batch = null) {
+  const form = $('#order-form').content.firstElementChild.cloneNode(true);
+  if (order) {
+    for (const key of labelFields) form.elements[key].value = order[key] || '';
+    showLabelPhoto(form, order);
+    form.elements.autoDelete.checked = !batch && Boolean(order.expires_at);
+    if (!batch) $('button[type="submit"]', form).lastChild.textContent = 'Salvar alterações';
+  }
+  form.addEventListener('input', event => {
+    if (event.target.value.trim()) event.target.classList.remove('needs-review');
+    if (event.target === form.elements.buyer) $('.buyer-review', form).hidden = true;
+  });
+  $('.buyer-review button', form).addEventListener('click', event => {
+    const buyer = event.currentTarget.dataset.buyer;
+    if (!buyer) return;
+    form.elements.buyer.value = buyer;
+    form.previousScan = { ...form.previousScan, buyer };
+    form.elements.buyer.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  form.captureLabel = batch ? batch.scan : file => readLabel(form, file, order);
+  const labelInput = $('.label-input', form);
+  labelInput.addEventListener('click', prepareScanSound);
+  labelInput.addEventListener('change', event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) form.captureLabel(file, false);
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (batch) {
+      if (batch.step === 3) await batch.save(payload(form), event.submitter?.value !== 'finish');
+      return;
+    }
+    const button = $('button[type="submit"]', form);
+    const status = $('.form-footer .message', form);
+    button.disabled = true;
+    say(status, 'Salvando…');
+    try {
+      const data = await send(order ? '/orders/' + order.id : '/orders', order ? 'PATCH' : 'POST', payload(form));
+      await saved(data);
+    } catch (error) {
+      say(status, error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return form;
+}
+const draftKey = 'confere.batch.draft';
+let batchFlow;
+let batchOpening = false;
+
+function rememberDraft(id) {
+  try {
+    if (id) sessionStorage.setItem(draftKey, id);
+    else sessionStorage.removeItem(draftKey);
+  } catch { /* The server still expires abandoned drafts. */ }
+}
+
+async function newOrder(launchCamera = false) {
+  if (batchFlow) return show('new');
+  if (batchOpening) return;
+  batchOpening = true;
+  let draft;
+  try {
+    const id = sessionStorage.getItem(draftKey);
+    if (id) draft = await api('/drafts/' + id);
+    if (draft?.number > 0) draft = null;
+    if (!draft) rememberDraft(null);
+  } catch (error) {
+    if (error.status === 404 || error.status === 410) rememberDraft(null);
+    else if (error.status === 401) return;
+    else {
+      const warning = element('p', 'message error', 'Não foi possível recuperar o pedido em andamento.');
+      warning.setAttribute('role', 'status');
+      const retry = element('button', 'button primary', 'Tentar novamente');
+      retry.addEventListener('click', () => newOrder(launchCamera));
+      $('#new').replaceChildren(heading('Cadastro em lote', ''), warning, retry);
+      show('new');
+      return;
+    }
+  } finally {
+    batchOpening = false;
+  }
+  beginBatch(0, draft);
+  if (launchCamera && !draft) startLabelCamera();
+}
+
+function startLabelCamera() {
+  const form = $('#new .order-form');
+  openCamera('label', file => form.captureLabel(file, true));
+}
+
+function beginBatch(count = 0, recovered = null, labelCamera = false) {
+  const area = $('#new');
+  const shell = $('#batch-flow').content.firstElementChild.cloneNode(true);
+  const notice = $('.batch-notice', shell);
+  $('.batch-count', shell).textContent = count ? `${count} ${count === 1 ? 'pedido salvo' : 'pedidos salvos'} neste lote` : 'Fotografe, envie as mídias e confirme o pedido.';
+  const draftId = recovered?.id || crypto.randomUUID();
+  let draft = recovered;
+  let files;
+  let sourceWasCamera = labelCamera;
+  let busy = false;
+  let scanning = false;
+  let uploading = false;
+  const batch = {
+    step: recovered ? 2 : 1,
+    scan: (file, fromCamera) => start(file, fromCamera),
+    save,
+  };
+  const form = makeForm(recovered, null, batch);
+  const scanCard = $('.scan-card', form);
+  const scanStatus = $('.scan-result', form);
+  const saveFooter = $('.form-footer', form);
+  const nextSave = $('button[type="submit"]', form);
+  nextSave.value = 'next';
+  nextSave.replaceChildren(element('span', '', 'Salvar e próxima'));
+  nextSave.insertAdjacentHTML('beforeend', icon('arrow'));
+  const finish = element('button', 'button outline', 'Salvar e encerrar');
+  finish.type = 'submit';
+  finish.value = 'finish';
+  nextSave.after(finish);
+  const skip = element('button', 'text-button', 'Continuar sem foto');
+  skip.type = 'button';
+  skip.addEventListener('click', () => start());
+  $('.actions', scanCard).append(skip);
+  const mediaStep = element('div', 'batch-media');
+  const mediaFooter = element('div', 'batch-footer');
+  const retake = element('button', 'text-button', 'Rever etiqueta');
+  const review = element('button', 'button primary', 'Conferir pedido');
+  retake.type = review.type = 'button';
+  retake.addEventListener('click', () => go(1));
+  review.addEventListener('click', () => go(3));
+  review.insertAdjacentHTML('beforeend', icon('arrow'));
+  mediaFooter.append(retake, review);
+  mediaStep.append(mediaFooter);
+  scanCard.after(mediaStep);
+  const sendMore = element('button', 'text-button', 'Voltar às mídias');
+  sendMore.type = 'button';
+  sendMore.addEventListener('click', () => go(2));
+  const mediaSummary = element('p', 'message batch-media-summary');
+  saveFooter.before(mediaSummary, sendMore);
+  scanCard.after(scanStatus);
+
+  function applyDraft(data) {
+    draft = data;
+    files = attachments(draft, '', {
+      draft: true,
+      progress(pending) { uploading = pending; render(); }
+    });
+    mediaStep.prepend(files);
+  }
+
+  function render() {
+    const step = batch.step;
+    $('.batch-exit', shell).disabled = busy || scanning || uploading;
+    shell.querySelectorAll('.batch-steps li').forEach((item, i) => {
+      item.classList.toggle('done', i + 1 < step);
+      if (i + 1 === step) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+    scanCard.hidden = step !== 1;
+    mediaStep.hidden = step !== 2;
+    for (const part of [$('.order-fields', form), $('.form-retention', form), saveFooter, sendMore, mediaSummary]) {
+      part.hidden = step !== 3;
+    }
+    skip.textContent = draft ? 'Continuar para mídias' : 'Continuar sem foto';
+    skip.disabled = busy || scanning;
+    $('button[data-camera="label"]', scanCard).disabled = busy || scanning;
+    review.disabled = !draft || scanning || uploading;
+    retake.disabled = scanning || uploading;
+    nextSave.disabled = finish.disabled = busy || uploading || scanning;
+    if (step === 3) {
+      const n = draft?.media.length || 0;
+      say(mediaSummary, n === 1 ? '1 arquivo enviado neste pedido.' : `${n} arquivos enviados neste pedido.`);
+    }
+  }
+
+  function go(step) {
+    batch.step = step;
+    render();
+    const h2 = step === 1 ? $('h2', scanCard) : step === 2 ? $('h2', mediaStep) : $('h2', $('.order-fields', form));
+    if (h2) {
+      h2.tabIndex = -1;
+      h2.focus({ preventScroll: true });
+    }
+    window.scrollTo(0, 0);
+  }
+
+  async function start(file, fromCamera = false) {
+    if (busy || scanning) return;
+    busy = true;
+    state.pending += 1;
+    render();
+    try {
+      if (!draft) {
+        say(notice, 'Abrindo pedido…');
+        const data = await send('/drafts', 'POST', { id: draftId });
+        applyDraft(data);
+        rememberDraft(draftId);
+      }
+      if (file) sourceWasCamera = fromCamera;
+      scanning = Boolean(file);
+      busy = false;
+      say(notice, '');
+      go(2);
+      if (file) {
+        const scanned = await readLabel(form, file, draft);
+        if (scanned) await send('/drafts/' + draftId, 'PATCH', payload(form));
+      }
+    } catch (error) {
+      say(notice, error.message, true);
+    } finally {
+      scanning = false;
+      busy = false;
+      state.pending -= 1;
+      render();
+    }
+  }
+
+  async function save(fields, next) {
+    if (busy || scanning || uploading || batch.step !== 3) return;
+    busy = true;
+    state.pending += 1;
+    render();
+    const status = $('.form-footer .message', form);
+    say(status, 'Salvando pedido…');
+    try {
+      const order = await send('/drafts/' + draftId + '/save', 'POST', fields);
+      rememberDraft(null);
+      state.records = [order, ...state.records.filter(item => item.id !== order.id)];
+      if (next) {
+        beginBatch(count + 1, null, sourceWasCamera);
+        if (sourceWasCamera) startLabelCamera();
+      } else {
+        batchFlow = null;
+        area.replaceChildren();
+        show('orders');
+      }
+    } catch (error) {
+      say(status, error.message, true);
+    } finally {
+      busy = false;
+      state.pending -= 1;
+      if (batchFlow === batch) render();
+    }
+  }
+
+  $('.batch-exit', shell).addEventListener('click', async () => {
+    if (busy || scanning || uploading) return;
+    if (draft && !window.confirm('Descartar o pedido em andamento e suas mídias? Os pedidos salvos serão mantidos.')) return;
+    busy = true;
+    render();
+    try {
+      if (draft) await api('/drafts/' + draftId, { method: 'DELETE' });
+      rememberDraft(null);
+      batchFlow = null;
+      area.replaceChildren();
+      show('orders');
+    } catch (error) {
+      say(notice, error.message, true);
+      busy = false;
+      render();
+    }
+  });
+  batchFlow = batch;
+  if (recovered) applyDraft(recovered);
+  shell.append(form);
+  area.replaceChildren(shell);
+  icons(area);
+  render();
+  show('new');
+}
+
+function openAsset(order, media) {
+  const dialog = $('#viewer');
+  $('h2', dialog).textContent = media.name;
+  const display = element(media.type === 'photo' ? 'img' : 'video');
+  display.src = media.url || '/api/orders/' + order.id + '/media/' + media.id;
+  if (media.type === 'video') {
+    display.controls = true;
+    display.playsInline = true;
+  } else display.alt = media.name;
+  const status = element('p', 'message');
+  display.addEventListener('error', () => say(status, 'Não foi possível abrir o arquivo.', true));
+  $('.dialog-body', dialog).replaceChildren(display, status);
+  dialog.showModal();
+}
+function renderAssets(order, area, remove) {
+  const gallery = $('.gallery', area);
+  gallery.replaceChildren(...order.media.map(media => {
+    const tile = element('div', 'asset-tile');
+    const button = element('button', 'asset');
+    button.type = 'button';
+    const preview = element('span', 'asset-preview');
+    if (media.type === 'photo') {
+      const image = element('img');
+      image.loading = 'lazy';
+      image.alt = '';
+      image.src = '/api/orders/' + order.id + '/media/' + media.id;
+      preview.append(image);
+    } else preview.innerHTML = icon('video');
+    button.append(preview, element('strong', '', media.name), element('small', '', sizeLabel(media.bytes)));
+    button.addEventListener('click', () => openAsset(order, media));
+    tile.append(button);
+    if (remove) {
+      const control = element('button', 'icon-button remove-asset');
+      control.type = 'button';
+      control.setAttribute('aria-label', 'Remover ' + media.name);
+      control.innerHTML = icon('x');
+      control.addEventListener('click', async () => { control.disabled = true; await remove(media); control.disabled = false; });
+      tile.append(control);
+    }
+    return tile;
+  }));
+}
+const fileType = (file) => file.type.startsWith('video/') || /\.(mov|mp4|webm|m4v|avi|mkv)$/i.test(file.name) ? 'video' : 'photo';
+
+function attachments(order, notice, options = {}) {
+  const area = $('#attachments').content.firstElementChild.cloneNode(true);
+  const status = $('.upload-status', area);
+  if (notice) say(status, notice);
+  const queue = [];
+  let active = false;
+  let removals = 0;
+  const progress = () => options.progress?.(active || queue.length > 0 || removals > 0);
+  const remove = options.draft ? async (media) => {
+    removals += 1;
+    state.pending += 1;
+    progress();
+    try {
+      await api(`/orders/${order.id}/media/${media.id}`, { method: 'DELETE' });
+      order.media = order.media.filter(item => item.id !== media.id);
+      renderAssets(order, area, remove);
+      if (!active) say(status, 'Arquivo removido.');
+    } catch (error) {
+      if (!active) say(status, error.message, true);
+    } finally {
+      removals -= 1;
+      state.pending -= 1;
+      progress();
+    }
+  } : null;
+  const retry = element('button', 'button outline', 'Reenviar arquivos');
+  retry.type = 'button';
+  retry.hidden = true;
+  status.after(retry);
+
+  async function upload() {
+    if (active) return;
+    active = true;
+    progress();
+    state.pending += 1;
+    retry.hidden = true;
+    try {
+      while (queue.length) {
+        const { file, type, id } = queue[0];
+        say(status, `Enviando e comprimindo ${file.name || (type === 'photo' ? 'foto' : 'vídeo')}…`);
+        const body = type === 'photo' ? await preparePhoto(file) : file;
+        const query = new URLSearchParams({ type, upload_id: id, name: file.name || (type === 'photo' ? 'Foto do produto' : 'Vídeo do produto') });
+        if (options.draft) query.set('draft', '1');
+        const media = await api(`/orders/${order.id}/media?${query}`, { method: 'POST', body });
+        order.media.push(media);
+        queue.shift();
+        renderAssets(order, area, remove);
+      }
+      say(status, 'Arquivos salvos no servidor.');
+    } catch (error) {
+      say(status, error.message, true);
+      retry.hidden = false;
+    } finally {
+      active = false;
+      state.pending -= 1;
+      progress();
+    }
+  }
+  const discard = element('button', 'text-button', 'Remover da fila');
+  discard.type = 'button';
+  discard.hidden = true;
+  retry.after(discard);
+  const syncRetry = () => { discard.hidden = retry.hidden; };
+  new MutationObserver(syncRetry).observe(retry, { attributes: true, attributeFilter: ['hidden'] });
+  discard.addEventListener('click', () => {
+    queue.shift();
+    if (queue.length) upload();
+    else {
+      retry.hidden = true;
+      say(status, 'Fila de envio vazia.');
+      progress();
+    }
+  });
+  retry.addEventListener('click', upload);
+  area.enqueue = (file, type) => { queue.push({ file, type, id: crypto.randomUUID() }); upload(); };
+  $('.media-input', area).addEventListener('change', event => {
+    for (const file of event.target.files) queue.push({ file, type: fileType(file), id: crypto.randomUUID() });
+    event.target.value = '';
+    if (queue.length) upload();
+  });
+  renderAssets(order, area, remove);
+  return area;
+}
+function detail(order, notice) {
+  const area = $('#detail');
+  const stamp = `Registrado em ${date.format(order.created_at)} às ${time.format(order.created_at)}`;
+  const expiration = order.expires_at ? ' · Exclusão em ' + date.format(order.expires_at) : '';
+  const files = attachments(order, notice);
+  const form = makeForm(order, async (data) => {
+    if (data.deleted) {
+      state.records = state.records.filter(current => current.id !== order.id);
+      show('orders');
+      return;
+    }
+    Object.assign(order, data, { media: order.media });
+    area.firstElementChild.replaceWith(heading(`Pedido ${order.order_ref || orderNumber(order)} · ${order.buyer}`, stamp + (order.expires_at ? ' · Exclusão em ' + date.format(order.expires_at) : '')));
+    say($('.form-footer .message', form), 'Alterações salvas.');
+  });
+  area.replaceChildren(heading(`Pedido ${order.order_ref || orderNumber(order)} · ${order.buyer}`, stamp + expiration), form, files);
+  icons(area);
+  show('detail');
+}
+
+const camera = $('#camera');
+const preview = $('video', camera);
+const capture = $('#capture');
+let cameraStream, recorder, captureType, onCaptured;
+function stopCamera() {
+  if (recorder && recorder.state !== 'inactive') {
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    recorder.stop();
+  }
+  recorder = null;
+  cameraStream?.getTracks().forEach(track => track.stop());
+  cameraStream = null;
+  preview.srcObject = null;
+}
+camera.addEventListener('close', stopCamera);
+async function openCamera(type, receive) {
+  captureType = type;
+  onCaptured = receive;
+  $('.camera-hint', camera).hidden = type !== 'label';
+  $('h2', camera).textContent = ({ label: 'Fotografar etiqueta', photo: 'Tirar foto', video: 'Gravar vídeo' })[type];
+  const status = $('.message', camera);
+  capture.textContent = type === 'video' ? 'Começar gravação' : 'Capturar';
+  capture.disabled = true;
+  say(status, 'Abrindo a câmera…');
+  camera.showModal();
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error();
+    if (type === 'video' && !window.MediaRecorder) throw new Error();
+    const video = { facingMode: { ideal: 'environment' }, width: { ideal: type === 'label' ? 3840 : 1920 }, height: { ideal: type === 'label' ? 2160 : 1080 } };
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video, audio: type === 'video' });
+    } catch (error) {
+      if (type !== 'video' || !camera.open) throw error;
+      stream = await navigator.mediaDevices.getUserMedia({ video });
+    }
+    if (!camera.open) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    cameraStream = stream;
+    preview.srcObject = stream;
+    await preview.play();
+    capture.disabled = false;
+    say(status, '');
+  } catch {
+    stopCamera();
+    say(status, 'Câmera indisponível. Confira a permissão ou selecione um arquivo.', true);
+  }
+}
+capture.addEventListener('click', async () => {
+  if (captureType === 'label') prepareScanSound();
+  const status = $('.message', camera);
+  try {
+    if (captureType === 'video') {
+      if (recorder?.state === 'recording') {
+        capture.disabled = true;
+        recorder.stop();
+        return;
+      }
+      const mimeType = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'].find(type => MediaRecorder.isTypeSupported(type));
+      recorder = new MediaRecorder(cameraStream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 2_800_000, audioBitsPerSecond: 80_000 });
+      const parts = [];
+      recorder.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
+      recorder.onerror = () => {
+        say(status, 'Não foi possível gravar o vídeo.', true);
+        capture.disabled = true;
+      };
+      recorder.onstop = () => {
+        const type = recorder.mimeType || parts[0]?.type || 'video/webm';
+        const file = new File(parts, type.includes('mp4') ? 'Vídeo do produto.mp4' : 'Vídeo do produto.webm', { type });
+        camera.close();
+        if (file.size) onCaptured(file);
+      };
+      recorder.start(1000);
+      capture.textContent = 'Parar e enviar';
+      say(status, 'Gravando…');
+      return;
+    }
+    capture.disabled = true;
+    let file;
+    const track = cameraStream.getVideoTracks()[0];
+    if (window.ImageCapture) {
+      try {
+        file = await new ImageCapture(track).takePhoto();
+      } catch {
+        // Browsers can expose ImageCapture without supporting it for a particular camera.
+      }
+    }
+    if (!file) {
+      const canvas = document.createElement('canvas');
+      canvas.width = preview.videoWidth;
+      canvas.height = preview.videoHeight;
+      canvas.getContext('2d').drawImage(preview, 0, 0);
+      file = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .93));
+    }
+    if (!file) throw new Error();
+    camera.close();
+    onCaptured(new File([file], captureType === 'label' ? 'Etiqueta.jpg' : 'Foto do produto.jpg', { type: file.type || 'image/jpeg' }));
+  } catch {
+    capture.disabled = false;
+    say(status, 'Não foi possível capturar. Tente novamente.', true);
+  }
+});
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const { view, order, action, close, camera: kind } = button.dataset;
+  if (close) $('#' + close).close();
+  if (state.locked) return;
+  if (kind) {
+    if (kind === 'label') {
+      const form = button.closest('form');
+      if (!form.dataset.scanning) openCamera(kind, file => form.captureLabel(file, true));
+    } else openCamera(kind, file => button.closest('.attachments').enqueue(file, kind));
+    return;
+  }
+  if (order) {
+    const record = state.records.find(item => item.id === order);
+    if (record) detail(record);
+    return;
+  }
+  if (state.pending && (view || action)) return;
+  if (view === 'new' || action === 'new' || action === 'scan') return newOrder(action === 'scan' || button.hasAttribute('data-start-camera'));
+  if (view) {
+    show(view);
+    try { await loadOrders(); } catch { /* Keep the last loaded list. */ }
+  }
+});
+$('#viewer').addEventListener('close', () => $('.dialog-body', $('#viewer')).replaceChildren());
+$('#search').addEventListener('input', renderList);
+$('#filter').addEventListener('change', renderList);
+$('#logout').addEventListener('click', async () => {
+  try {
+    await api('/session', { method: 'DELETE' });
+    state.records = [];
+    $('#detail').replaceChildren();
+    $('#new').replaceChildren();
+    batchFlow = null;
+    rememberDraft(null);
+    renderList();
+    show('login');
+  } catch (error) {
+    alert(error.message);
+  }
+});
+$('#login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.target;
+  const button = $('button', form);
+  button.disabled = true;
+  try {
+    await api('/session', { method: 'POST', headers: { authorization: 'Bearer ' + form.elements.key.value.trim() } });
+    form.reset();
+    await loadOrders();
+    show('overview');
+  } catch (error) {
+    say($('.message', form), error.message, true);
+  } finally { button.disabled = false; }
+});
+window.addEventListener('beforeunload', event => {
+  if (state.pending) { event.preventDefault(); event.returnValue = ''; }
+});
+icons();
+const dateText = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+$('#today').innerHTML = icon('calendar');
+$('#today').append(dateText);
+try {
+  state.demo = (await api('/config')).demo;
+  $('#demo').hidden = !state.demo;
+  await loadOrders();
+  show('overview');
+} catch (error) {
+  show('login');
+  if (error.message !== 'Chave de acesso inválida.') say($('#login .message'), 'Servidor indisponível. ' + error.message, true);
+}

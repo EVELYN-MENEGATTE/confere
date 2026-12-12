@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f8fc">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Confere — Conferência de pedidos</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Página inicial"><span class="brand-mark" data-icon="box"></span><span>Confere<span class="brand-dot">.</span></span></a>
+      <div class="nav-area">
+        <span class="nav-title">ESPAÇO DE TRABALHO</span>
+        <nav aria-label="Menu principal">
+          <button class="nav-link active" data-view="overview"><span data-icon="grid"></span>Visão geral</button>
+          <button class="nav-link" data-view="orders"><span data-icon="layers"></span>Pedidos</button>
+          <button class="nav-link" data-view="new" data-start-camera><span data-icon="scan"></span>Ler etiqueta</button>
+        </nav>
+      </div>
+      <div class="sidebar-end">
+        <div class="storage"><span class="storage-icon" data-icon="cloud"></span><div><strong>Arquivos no servidor</strong><small>Fotos e vídeos dos pedidos</small></div></div>
+        <button class="nav-link logout" id="logout" hidden><span data-icon="exit"></span>Sair</button>
+      </div>
+    </aside>
+    <main id="main">
+      <header class="topbar">
+        <div class="crumb"><span data-icon="home"></span><span data-icon="chevron"></span><span id="crumb">Visão geral</span></div>
+        <span class="today" id="today"></span>
+      </header>
+      <div class="content">
+        <section id="overview">
+          <div class="hero">
+            <div class="hero-inner">
+              <div class="hero-label"><span></span> CONFERÊNCIA DE EXPEDIÇÃO</div>
+              <h1>Conferência de<br>pedidos</h1>
+              <p>Leia a etiqueta, registre o pedido e guarde as fotos e os vídeos no servidor.</p>
+              <button class="button primary" data-action="scan"><span data-icon="scan"></span>Ler etiqueta<span class="button-arrow" data-icon="arrow"></span></button>
+            </div>
+          </div>
+          <div class="stats" aria-label="Resumo dos pedidos">
+            <div class="stat"><span class="stat-icon indigo" data-icon="layers"></span><div><span>Pedidos registrados</span><strong id="total">—</strong></div></div>
+            <div class="stat"><span class="stat-icon amber" data-icon="clock"></span><div><span>Registrados hoje</span><strong id="today-count">—</strong></div></div>
+            <div class="stat"><span class="stat-icon teal" data-icon="image"></span><div><span>Fotos e vídeos</span><strong id="media-count">—</strong></div></div>
+          </div>
+        </section>
+        <section class="orders" id="orders">
+          <div class="section-title"><div><h2 id="order-title">Pedidos recentes</h2><p id="order-subtitle">Consulte os dados e os arquivos de cada pedido.</p></div><button class="button outline" data-action="new"><span data-icon="plus"></span>Novo pedido</button></div>
+          <div class="table-card">
+            <div class="toolbar">
+              <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Buscar por pedido, nome, rastreio ou plataforma" aria-label="Buscar pedidos"></label>
+              <label class="filter"><span data-icon="filter"></span><select id="filter" aria-label="Filtrar pedidos"><option value="all">Todos os pedidos</option><option value="today">Registrados hoje</option><option value="expiring">Exclusão em 60 dias</option><option value="attached">Com arquivos</option></select></label>
+            </div>
+            <div class="table-scroll">
+              <table><thead><tr><th>Destinatário</th><th>Nº do pedido</th><th>Rastreio</th><th>Impressão</th><th>Arquivos</th><th><span class="sr-only">Abrir pedido</span></th></tr></thead><tbody id="rows"></tbody></table>
+            </div>
+            <div class="table-footer"><span id="table-count" aria-live="polite"></span><span class="demo-badge" id="demo" hidden>Dados de demonstração</span><button class="text-button" id="view-all" data-view="orders">Ver todos<span data-icon="arrow"></span></button></div>
+          </div>
+        </section>
+        <section id="new" hidden></section>
+        <section id="detail" hidden></section>
+        <section id="login" hidden>
+          <form class="form-card login" id="login-form">
+            <span class="stat-icon indigo" data-icon="lock"></span>
+            <h1>Acessar Confere</h1>
+            <p>Use a chave de acesso do seu servidor para consultar e registrar pedidos.</p>
+            <label>Chave de acesso<input name="key" type="password" autocomplete="current-password" required></label>
+            <button class="button primary">Entrar<span data-icon="arrow"></span></button>
+            <p class="message" role="status"></p>
+          </form>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog id="camera"><div class="dialog-head"><h2>Capturar</h2><button type="button" class="icon-button" data-close="camera" aria-label="Fechar câmera" data-icon="x"></button></div><div class="dialog-body"><video muted playsinline autoplay></video><p class="camera-hint" hidden>Deixe o QR code e todo o texto visíveis. Mantenha a câmera firme.</p><p class="message" role="status"></p><button class="button primary" id="capture">Capturar</button></div></dialog>
+  <dialog id="viewer"><div class="dialog-head"><h2>Arquivo</h2><button type="button" class="icon-button" data-close="viewer" aria-label="Fechar arquivo" data-icon="x"></button></div><div class="dialog-body"></div></dialog>
+  <template id="batch-flow">
+    <div class="batch-flow">
+      <header class="page-heading batch-heading"><div><h1>Cadastro em lote</h1><p class="batch-count" aria-live="polite"></p></div><button class="text-button batch-exit" type="button">Encerrar lote</button></header>
+      <ol class="batch-steps" aria-label="Etapas do cadastro">
+        <li><span>1</span>Etiqueta</li><li><span>2</span>Mídias</li><li><span>3</span>Conferir</li>
+      </ol>
+      <p class="batch-notice message" role="status"></p>
+    </div>
+  </template>
+  <template id="order-form">
+    <form class="order-form">
+      <div class="form-card scan-card">
+        <span class="stat-icon amber" data-icon="scan"></span>
+        <div><h2>Etiqueta de envio</h2><p>Enquadre a etiqueta inteira. A foto será salva no servidor após a leitura.</p><div class="actions"><button class="button primary" type="button" data-camera="label"><span data-icon="camera"></span>Fotografar etiqueta</button><label class="button outline file-button"><span data-icon="upload"></span>Escolher imagem<input class="sr-only label-input" type="file" accept="image/*"></label></div><p class="scan-result message" role="status"></p></div>
+      </div>
+      <div class="form-card label-photo" hidden>
+        <button class="label-photo-button" type="button">
+          <img alt="" loading="lazy">
+          <span><strong>Foto da etiqueta</strong><small>Salva no servidor · Abrir foto</small></span>
+          <span data-icon="chevron"></span>
+        </button>
+      </div>
+      <div class="form-card order-fields">
+        <h2>Dados da etiqueta</h2>
+        <fieldset class="label-group">
+          <legend>Entrega</legend>
+          <div class="form-grid">
+            <div class="buyer-field">
+              <label>Destinatário<input name="buyer" maxlength="300" required placeholder="Nome completo"></label>
+              <div class="buyer-review" hidden><p class="message" aria-live="polite"></p><button type="button" class="text-button" hidden>Usar nome lido</button></div>
+            </div>
+            <label>CEP do destinatário<input name="postal_code" maxlength="9" inputmode="numeric" placeholder="00000-000"></label>
+            <label>Plataforma<select name="platform">
+              <option value="">Selecione a plataforma</option><option>Amazon</option><option>Shopee</option><option>Outra</option>
+            </select></label>
+            <label>Número do pedido<input name="order_ref" maxlength="90" placeholder="Número na etiqueta"></label>
+            <label>Código de rastreio<input name="tracking" maxlength="300" placeholder="Código da transportadora"></label>
+          </div>
+        </fieldset>
+        <fieldset class="label-group">
+          <legend>Nota fiscal e impressão</legend>
+          <div class="form-grid">
+            <label class="wide">Chave de acesso da NF-e<input class="key-field" name="invoice_key" maxlength="44" inputmode="numeric" pattern="[0-9]{44}" title="44 dígitos" placeholder="44 dígitos"></label>
+            <label>Impressão no UpSeller<input name="printed_at" maxlength="32" placeholder="dd/mm/aaaa hh:mm:ss"></label>
+          </div>
+        </fieldset>
+      </div>
+      <div class="form-card form-retention"><span class="stat-icon teal" data-icon="clock"></span><label><strong>Apagar automaticamente após 60 dias</strong><small>O servidor apaga o registro e todos os arquivos 60 dias após o cadastro.</small></label><input type="checkbox" name="autoDelete" class="switch" aria-label="Apagar automaticamente após 60 dias"></div>
+      <div class="form-footer"><span class="message" role="status"></span><button class="button primary" type="submit"><span data-icon="check"></span>Salvar pedido</button></div>
+    </form>
+  </template>
+  <template id="attachments">
+    <section class="form-card attachments"><div class="section-title"><div><h2>Fotos e vídeos</h2><p>Capture ou selecione arquivos do produto.</p></div></div><div class="actions">
+    <button class="button outline" type="button" data-camera="photo"><span data-icon="camera"></span>Tirar foto</button><button class="button outline" type="button" data-camera="video"><span data-icon="video"></span>Gravar vídeo</button>
+    <label class="button outline file-button"><span data-icon="upload"></span>Selecionar arquivos<input class="sr-only media-input" type="file" accept="image/*,video/*,.heic,.heif,.mov" multiple></label></div><p class="upload-status message" role="status"></p><div class="gallery"></div></section>
+  </template>
+</body>
+</html>

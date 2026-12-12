@@ -1,0 +1,3 @@
+{$CONFERE_DOMAIN} {
+    reverse_proxy confere:3000
+}

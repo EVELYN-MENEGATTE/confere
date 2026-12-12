@@ -1,0 +1,8 @@
+data/
+.env
+*.ipa
+*.xcarchive
+DerivedData/
+.DS_Store
+
+ios/Build/

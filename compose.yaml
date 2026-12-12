@@ -1,0 +1,23 @@
+services:
+  confere:
+    build: .
+    environment:
+      CONFERE_TOKEN: ${CONFERE_TOKEN:?defina a chave de acesso}
+    volumes:
+      - pedidos:/app/data
+    restart: unless-stopped
+  https:
+    image: caddy:2
+    environment:
+      CONFERE_DOMAIN: ${CONFERE_DOMAIN:?defina o domínio HTTPS}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificados:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  pedidos:
+  certificados:
+  caddy_config:
