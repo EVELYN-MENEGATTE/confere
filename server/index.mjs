@@ -1,24 +1,23 @@
 import http from 'node:http';
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream, createWriteStream, mkdirSync, renameSync, rmSync } from 'node:fs';
-import { stat, rm, mkdtemp, readdir, copyFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream, mkdirSync } from 'node:fs';
+import { stat, rm, mkdtemp, readdir, copyFile, writeFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compressPhoto, compressVideo, scanLabel } from './media.mjs';
+import { createAuth, sessionCookie } from './auth.mjs';
+import { createAssetStore, mediaExtension, mediaMime } from './storage.mjs';
 
 const web = fileURLToPath(new URL('../web', import.meta.url));
+const renderPDF = fileURLToPath(new URL('./report.py', import.meta.url));
+const run = promisify(execFile);
 const demo = process.env.CONFERE_DEMO === '1';
 const root = resolve(process.env.CONFERE_DATA || (demo ? 'data/demo' : 'data/private'));
-const token = process.env.CONFERE_TOKEN || '';
-if (!demo && token.length < 24) throw new Error('Defina CONFERE_TOKEN com pelo menos 24 caracteres.');
-const digest = (value) => createHash('sha256').update(value).digest();
-const tokenHash = digest('Bearer ' + token);
-const session = createHmac('sha256', token).update('confere-web-session').digest('hex');
-const sessionHash = digest(session);
-const cookie = (value, maxAge) => `confere_session=${value}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
 const photos = join(root, 'media');
 const staging = join(root, 'temp');
 for (const path of [root, photos, staging]) mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -50,13 +49,17 @@ db.exec(`
 if (!db.prepare('PRAGMA table_info(shipping_labels)').all().some(column => column.name === 'platform')) {
   db.exec("ALTER TABLE shipping_labels ADD COLUMN platform TEXT NOT NULL DEFAULT ''");
 }
+const auth = createAuth(db, demo);
+const storage = createAssetStore(db, photos);
 const DAY = 86_400_000;
 const RETENTION = 60 * DAY;
+const expirationForNewOrder = (createdAt, autoDelete) => autoDelete === false ? null : createdAt + RETENTION;
 const DRAFT_LIFETIME = DAY;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const nextNumber = db.prepare("UPDATE settings SET value=value+1 WHERE key=? RETURNING value");
 const uploads = new Map();
 const scanning = new Set();
+const activeMedia = new Set();
 function transaction(action) {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -92,8 +95,7 @@ const view = (row) => {
   const label = shippingByOrder.get(row.id) || {};
   return { ...row, ...shippingFields(label), label_photo: label.photo_id || null, media: orderMedia.all(row.id) };
 };
-const ext = (type) => type === 'photo' ? '.jpg' : '.mp4';
-const mediaPath = (id, type) => join(photos, id + ext(type));
+const mediaPath = storage.localPath;
 
 if (demo && !db.prepare("SELECT 1 FROM settings WHERE key='demo_seeded'").get()) {
   const examples = [
@@ -124,8 +126,8 @@ if (demo && !db.prepare("SELECT 1 FROM settings WHERE key='demo_seeded'").get())
 
 async function removeOrder(id) {
   const label = shippingByOrder.get(id);
-  if (label?.photo_id) await rm(mediaPath(label.photo_id, 'photo'), { force: true });
-  for (const item of orderMedia.all(id)) await rm(mediaPath(item.id, item.type), { force: true });
+  if (label?.photo_id) await storage.remove(label.photo_id, 'photo');
+  for (const item of orderMedia.all(id)) await storage.remove(item.id, item.type);
   db.prepare('DELETE FROM orders WHERE id=?').run(id);
 }
 
@@ -135,8 +137,9 @@ async function purge() {
   sweeping = true;
   try {
     for (const { id } of db.prepare('SELECT id FROM orders WHERE expires_at<=?').all(Date.now())) {
-      await removeOrder(id);
+      await removeOrder(id).catch(error => console.error('Falha na expiração:', error.code || error.name));
     }
+    await storage.purge().catch(error => console.error('Falha na limpeza do armazenamento:', error.code || error.name));
   } finally {
     sweeping = false;
   }
@@ -233,6 +236,68 @@ async function fileResponse(req, res, path, mime, ranges = false) {
   await pipeline(createReadStream(path, options), res);
 }
 
+async function mediaResponse(req, res, id, type) {
+  const controller = new AbortController();
+  const close = () => controller.abort();
+  res.once('close', close);
+  try {
+    const response = await storage.fetchRemote(id, { method: req.method, range: req.headers.range, signal: controller.signal });
+    if (!response) return await fileResponse(req, res, mediaPath(id, type), mediaMime(type), true);
+    const headers = { 'content-type': mediaMime(type) };
+    for (const header of ['content-length', 'content-range', 'accept-ranges']) {
+      const value = response.headers.get(header);
+      if (value !== null) headers[header] = value;
+    }
+    res.writeHead(response.status, headers);
+    if (req.method === 'HEAD' || !response.body) return res.end();
+    await pipeline(response.body, res);
+  } finally {
+    res.off('close', close);
+  }
+}
+
+const reportTime = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: process.env.CONFERE_TIME_ZONE || 'America/Sao_Paulo',
+});
+let reports = 0;
+async function orderReport(req, res, order) {
+  if (reports >= 2) throw new RequestError(503, 'Aguarde a exportação atual e tente novamente.');
+  reports++;
+  let folder;
+  try {
+    folder = await mkdtemp(join(staging, 'pdf-'));
+    const images = (order.label_photo ? [{ id: order.label_photo, title: 'Etiqueta' }] : [])
+      .concat(order.media.filter(item => item.type === 'photo').map((item, index) =>
+        ({ id: item.id, title: 'Foto ' + (index + 1) })));
+    const photos = [];
+    for (const [index, image] of images.entries()) {
+      const file = 'photo-' + index + '.jpg';
+      await writeFile(join(folder, file), await storage.readPhoto(image.id), { mode: 0o600 });
+      photos.push({ file, title: image.title });
+    }
+    await writeFile(join(folder, 'report.json'), JSON.stringify({
+      generated: reportTime.format(Date.now()),
+      details: [
+        ['Número do pedido', order.order_ref || '#' + order.number],
+        ['Destinatário', order.buyer],
+        ['Plataforma', order.platform],
+        ['CEP', order.postal_code],
+        ['Rastreio', order.tracking],
+        ['Chave da NF-e', order.invoice_key],
+        ['Conferência registrada em', reportTime.format(order.created_at)],
+        ['Impressão no UpSeller', order.printed_at],
+      ],
+      photos,
+    }), { mode: 0o600 });
+    await run('python3', [renderPDF, folder], { timeout: 60_000 });
+    res.setHeader('content-disposition', `attachment; filename="conferencia-${order.number}.pdf"`);
+    await fileResponse(req, res, join(folder, 'conferencia.pdf'), 'application/pdf');
+  } finally {
+    reports--;
+    if (folder) await rm(folder, { recursive: true, force: true });
+  }
+}
+
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
@@ -255,23 +320,27 @@ const server = http.createServer(async (req, res) => {
       const [file, mime] = assets.get(path);
       return await fileResponse(req, res, join(web, file), mime);
     }
-    if (path === '/api/config' && req.method === 'GET') return json(res, 200, { demo });
+    if (path === '/api/config' && req.method === 'GET') return json(res, 200, { demo, login: auth.mode });
     if (!path.startsWith('/api/')) throw new RequestError(404, 'Página não encontrada.');
-    const bearer = timingSafeEqual(tokenHash, digest(req.headers.authorization || ''));
-    const sessionCookie = req.headers.cookie?.match(/(?:^|; )confere_session=([a-f0-9]{64})(?:;|$)/)?.[1] || '';
-    const sessionAccess = timingSafeEqual(sessionHash, digest(sessionCookie));
+    const ticket = auth.ticket(req);
     const webRequest = ['GET', 'HEAD'].includes(req.method) || req.headers['x-confere-web'] === '1';
     if (path === '/api/session' && req.method === 'DELETE' && webRequest) {
-      res.setHeader('set-cookie', cookie('', 0));
+      auth.logout(ticket);
+      res.setHeader('set-cookie', sessionCookie('', 0));
       return json(res, 200, {});
     }
-    if (!demo && !bearer && !(sessionAccess && webRequest)) {
+    if (path === '/api/session' && req.method === 'POST' && webRequest) {
+      const body = auth.mode === 'password' ? await readJSON(req) : {};
+      const result = auth.login(req, body);
+      if (result.rateLimited) throw new RequestError(429, 'Muitas tentativas. Tente novamente em 15 minutos.');
+      if (!result.ticket) throw new RequestError(401, auth.mode === 'password' ? 'Usuário ou senha inválidos.' : 'Chave de acesso inválida.');
+      auth.logout(ticket);
+      res.setHeader('set-cookie', sessionCookie(result.ticket));
+      return json(res, 200, {});
+    }
+    if (!demo && !auth.bearer(req) && !(webRequest && auth.valid(ticket))) {
       req.resume();
-      return json(res, 401, { error: 'Chave de acesso inválida.' });
-    }
-    if (path === '/api/session' && req.method === 'POST' && bearer) {
-      res.setHeader('set-cookie', cookie(session, 8 * 3600));
-      return json(res, 200, {});
+      return json(res, 401, { error: 'Entre para acessar os pedidos.' });
     }
     if (path === '/api/orders' && req.method === 'GET') {
       return json(res, 200, db.prepare('SELECT * FROM orders WHERE number>0 AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC, number DESC').all(Date.now()).map(view));
@@ -284,7 +353,7 @@ const server = http.createServer(async (req, res) => {
       const now = Date.now();
       transaction(() => {
         const { value } = nextNumber.get('number');
-        createOrder.run(id, value, buyer, address, invoice, tracking, qr, ocr, now, body.autoDelete === true ? now + RETENTION : null);
+        createOrder.run(id, value, buyer, address, invoice, tracking, qr, ocr, now, expirationForNewOrder(now, body.autoDelete));
         saveShipping(id, body);
       });
       return json(res, 201, view(lookup(id)));
@@ -320,7 +389,7 @@ const server = http.createServer(async (req, res) => {
         transaction(() => {
           const { value } = nextNumber.get('number');
           db.prepare('UPDATE orders SET number=?, buyer=?, address=?, invoice=?, tracking=?, qr=?, ocr=?, created_at=?, expires_at=? WHERE id=?')
-            .run(value, buyer, address, invoice, tracking, qr, ocr, now, input.autoDelete === true ? now + RETENTION : null, id);
+            .run(value, buyer, address, invoice, tracking, qr, ocr, now, expirationForNewOrder(now, input.autoDelete), id);
           saveShipping(id, input);
         });
         return json(res, 201, view(lookup(id)));
@@ -354,6 +423,12 @@ const server = http.createServer(async (req, res) => {
       });
       return json(res, 200, result);
     }
+    const reportMatch = path.match(/^\/api\/orders\/([a-f0-9-]{36})\/report\.pdf$/);
+    if (reportMatch && req.method === 'GET') {
+      const row = lookup(reportMatch[1]);
+      if (!row || row.number < 0) throw new RequestError(404, 'Pedido não encontrado.');
+      return await orderReport(req, res, view(row));
+    }
     const labelMatch = path.match(/^\/api\/orders\/([a-f0-9-]{36})\/label$/);
     if (labelMatch) {
       const id = labelMatch[1];
@@ -361,7 +436,7 @@ const server = http.createServer(async (req, res) => {
       if (['GET', 'HEAD'].includes(req.method)) {
         const photo = shippingByOrder.get(id)?.photo_id;
         if (!photo) throw new RequestError(404, 'Foto da etiqueta não encontrada.');
-        return await fileResponse(req, res, mediaPath(photo, 'photo'), 'image/jpeg');
+        return await mediaResponse(req, res, photo, 'photo');
       }
       if (req.method !== 'POST') throw new RequestError(405, 'Operação indisponível.');
       if (scanning.has(id)) throw new RequestError(409, 'Já existe uma leitura em andamento.');
@@ -379,9 +454,13 @@ const server = http.createServer(async (req, res) => {
           const extracted = { ...shippingFields(scan), buyer: scan.buyer || '', tracking: scan.tracking || '' };
           const previous = shippingByOrder.get(id)?.photo_id;
           const photoId = randomUUID();
-          renameSync(output, mediaPath(photoId, 'photo'));
+          const staged = await storage.put(output, photoId, 'photo');
+          let priorRemote = false;
           try {
             transaction(() => {
+              if (!lookup(id)) throw new RequestError(404, 'Pedido não encontrado.');
+              storage.link(staged);
+              if (previous) priorRemote = storage.retire(previous);
               db.prepare(`
                 INSERT INTO shipping_labels (order_id, photo_id) VALUES (?, ?)
                 ON CONFLICT(order_id) DO UPDATE SET photo_id=excluded.photo_id
@@ -395,10 +474,11 @@ const server = http.createServer(async (req, res) => {
               }
             });
           } catch (error) {
-            rmSync(mediaPath(photoId, 'photo'), { force: true });
+            await storage.abandon(staged);
             throw error;
           }
-          if (previous) await rm(mediaPath(previous, 'photo'), { force: true }).catch(() => {});
+          storage.finish(staged);
+          if (previous && !priorRemote) await storage.remove(previous, 'photo').catch(() => {});
           return { ...extracted, label_photo: photoId, review: { buyerUnclear: scan.review?.buyerUnclear === true } };
         });
         return json(res, 201, result);
@@ -424,10 +504,12 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, uploaded);
       }
       if (requestedDraft && row.number > 0) throw new RequestError(409, 'Este pedido já foi salvo.');
+      if (activeMedia.has(attachment)) throw new RequestError(409, 'O arquivo já está sendo enviado.');
+      activeMedia.add(attachment);
       uploads.set(id, (uploads.get(id) || 0) + 1);
       try {
         const media = await withUpload(req, type === 'video' ? 2_000_000_000 : 40_000_000, async (input, folder) => {
-          const output = join(folder, 'output' + ext(type));
+          const output = join(folder, 'output' + mediaExtension(type));
           try {
             await (type === 'photo' ? compressPhoto : compressVideo)(input, output);
           } catch {
@@ -447,17 +529,23 @@ const server = http.createServer(async (req, res) => {
             name: (url.searchParams.get('name') || (type === 'photo' ? 'Foto do produto' : 'Vídeo do produto')).slice(0, 180),
             bytes: details.size
           };
-          renameSync(output, mediaPath(attachment, type));
+          const staged = await storage.put(output, attachment, type);
           try {
-            insertMedia.run(item.id, id, type, item.name, item.bytes, Date.now());
+            transaction(() => {
+              if (!lookup(id)) throw new RequestError(404, 'Pedido não encontrado.');
+              insertMedia.run(item.id, id, type, item.name, item.bytes, Date.now());
+              storage.link(staged);
+            });
           } catch (error) {
-            rmSync(mediaPath(attachment, type), { force: true });
+            await storage.abandon(staged);
             throw error;
           }
+          storage.finish(staged);
           return item;
         });
         return json(res, 201, media);
       } finally {
+        activeMedia.delete(attachment);
         const remaining = uploads.get(id) - 1;
         if (remaining) uploads.set(id, remaining);
         else uploads.delete(id);
@@ -466,7 +554,7 @@ const server = http.createServer(async (req, res) => {
     if (mediaId && req.method === 'DELETE' && row.number < 0) {
       const media = db.prepare('SELECT * FROM media WHERE id=? AND order_id=?').get(mediaId, id);
       if (media) {
-        rmSync(mediaPath(media.id, media.type), { force: true });
+        await storage.remove(media.id, media.type);
         db.prepare('DELETE FROM media WHERE id=?').run(media.id);
       }
       return json(res, 200, { deleted: true });
@@ -474,7 +562,7 @@ const server = http.createServer(async (req, res) => {
     if (mediaId && ['GET', 'HEAD'].includes(req.method)) {
       const media = db.prepare('SELECT * FROM media WHERE id=? AND order_id=?').get(mediaId, id);
       if (!media) throw new RequestError(404, 'Anexo não encontrado.');
-      return await fileResponse(req, res, mediaPath(media.id, media.type), media.type === 'photo' ? 'image/jpeg' : 'video/mp4', true);
+      return await mediaResponse(req, res, media.id, media.type);
     }
     if (path === `/api/orders/${id}` && req.method === 'PATCH') {
       const input = await readJSON(req);

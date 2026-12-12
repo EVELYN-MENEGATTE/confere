@@ -1,6 +1,6 @@
 FROM node:24-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg imagemagick libzbar0 python3 tesseract-ocr \
+    ffmpeg imagemagick libzbar0 python3 python3-reportlab fonts-dejavu-core tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --chown=node:node server ./server

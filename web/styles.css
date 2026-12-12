@@ -241,3 +241,5 @@ dialog::backdrop { background: #131525ab; }
   .person .desktop-order-context { display: none; }
   .person .mobile-order-context { display: block; overflow: hidden; text-overflow: ellipsis; max-width: 103px; }
 }
+
+.export-pdf { margin-top: 12px; }

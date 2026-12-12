@@ -68,8 +68,9 @@
           <form class="form-card login" id="login-form">
             <span class="stat-icon indigo" data-icon="lock"></span>
             <h1>Acessar Confere</h1>
-            <p>Use a chave de acesso do seu servidor para consultar e registrar pedidos.</p>
-            <label>Chave de acesso<input name="key" type="password" autocomplete="current-password" required></label>
+            <p>Entre com a conta fornecida pelo administrador para consultar e registrar pedidos.</p>
+            <label id="account-user" hidden>Usuário<input name="username" type="text" autocomplete="username" autocapitalize="none"></label>
+            <label><span id="account-secret">Chave de acesso</span><input name="secret" type="password" autocomplete="current-password" required></label>
             <button class="button primary">Entrar<span data-icon="arrow"></span></button>
             <p class="message" role="status"></p>
           </form>
@@ -126,7 +127,7 @@
           </div>
         </fieldset>
       </div>
-      <div class="form-card form-retention"><span class="stat-icon teal" data-icon="clock"></span><label><strong>Apagar automaticamente após 60 dias</strong><small>O servidor apaga o registro e todos os arquivos 60 dias após o cadastro.</small></label><input type="checkbox" name="autoDelete" class="switch" aria-label="Apagar automaticamente após 60 dias"></div>
+      <div class="form-card form-retention"><span class="stat-icon teal" data-icon="clock"></span><label><strong>Apagar automaticamente após 60 dias</strong><small>O servidor apaga o registro e todos os arquivos 60 dias após o cadastro.</small></label><input type="checkbox" name="autoDelete" class="switch" checked aria-label="Apagar automaticamente após 60 dias"></div>
       <div class="form-footer"><span class="message" role="status"></span><button class="button primary" type="submit"><span data-icon="check"></span>Salvar pedido</button></div>
     </form>
   </template>

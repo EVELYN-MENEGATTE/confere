@@ -2,7 +2,14 @@ services:
   confere:
     build: .
     environment:
-      CONFERE_TOKEN: ${CONFERE_TOKEN:?defina a chave de acesso}
+      CONFERE_USER: ${CONFERE_USER:-}
+      CONFERE_PASSWORD: ${CONFERE_PASSWORD:-}
+      CONFERE_TOKEN: ${CONFERE_TOKEN:-}
+      CONFERE_TIME_ZONE: ${CONFERE_TIME_ZONE:-America/Sao_Paulo}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      SUPABASE_BUCKET: ${SUPABASE_BUCKET:-confere-media}
     volumes:
       - pedidos:/app/data
     restart: unless-stopped

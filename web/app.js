@@ -16,6 +16,7 @@ const strokes = {
   lock: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/>',
   camera: '<path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="3.2"/>',
   video: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>',
+  download: '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
   x: '<path d="m6 6 12 12M6 18 18 6"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
@@ -41,7 +42,7 @@ const orderNumber = (order) => '#' + String(order.number).padStart(4, '0');
 const sizeLabel = (size) => size >= 1_000_000 ? `${(size / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${brNum.format(Math.ceil(size / 1000))} KB`;
 const labelFields = ['buyer', 'tracking', 'invoice_key', 'printed_at', 'order_ref', 'postal_code', 'platform'];
 const attachmentCount = (order) => order.media.length + Number(Boolean(order.label_photo));
-const state = { view: 'overview', records: [], demo: false, locked: false, pending: 0 };
+const state = { view: 'overview', records: [], demo: false, passwordLogin: false, locked: false, pending: 0 };
 const sections = ['overview', 'orders', 'new', 'detail', 'login'];
 const views = { overview: 'Visão geral', orders: 'Pedidos', new: 'Novo pedido', detail: 'Detalhes do pedido', login: 'Entrar' };
 
@@ -300,8 +301,10 @@ function makeForm(order, saved, batch = null) {
   if (order) {
     for (const key of labelFields) form.elements[key].value = order[key] || '';
     showLabelPhoto(form, order);
-    form.elements.autoDelete.checked = !batch && Boolean(order.expires_at);
-    if (!batch) $('button[type="submit"]', form).lastChild.textContent = 'Salvar alterações';
+    if (!batch) {
+      form.elements.autoDelete.checked = Boolean(order.expires_at);
+      $('button[type="submit"]', form).lastChild.textContent = 'Salvar alterações';
+    }
   }
   form.addEventListener('input', event => {
     if (event.target.value.trim()) event.target.classList.remove('needs-review');
@@ -344,13 +347,21 @@ function makeForm(order, saved, batch = null) {
   return form;
 }
 const draftKey = 'confere.batch.draft';
+const draftRetentionKey = 'confere.batch.autoDelete';
 let batchFlow;
 let batchOpening = false;
 
-function rememberDraft(id) {
+function rememberDraft(id, autoDelete) {
   try {
-    if (id) sessionStorage.setItem(draftKey, id);
-    else sessionStorage.removeItem(draftKey);
+    if (id) {
+      sessionStorage.setItem(draftKey, id);
+      if (typeof autoDelete === 'boolean') {
+        sessionStorage.setItem(draftRetentionKey, autoDelete ? 'on' : 'off');
+      }
+    } else {
+      sessionStorage.removeItem(draftKey);
+      sessionStorage.removeItem(draftRetentionKey);
+    }
   } catch { /* The server still expires abandoned drafts. */ }
 }
 
@@ -406,6 +417,11 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
     save,
   };
   const form = makeForm(recovered, null, batch);
+  const autoDelete = form.elements.autoDelete;
+  try {
+    if (recovered) autoDelete.checked = sessionStorage.getItem(draftRetentionKey) !== 'off';
+  } catch { /* The form still submits the selected retention. */ }
+  autoDelete.addEventListener('change', () => rememberDraft(draftId, autoDelete.checked));
   const scanCard = $('.scan-card', form);
   const scanStatus = $('.scan-result', form);
   const saveFooter = $('.form-footer', form);
@@ -696,10 +712,20 @@ function attachments(order, notice, options = {}) {
   renderAssets(order, area, remove);
   return area;
 }
-function detail(order, notice) {
-  const area = $('#detail');
+function detailHeading(order) {
   const stamp = `Registrado em ${date.format(order.created_at)} às ${time.format(order.created_at)}`;
   const expiration = order.expires_at ? ' · Exclusão em ' + date.format(order.expires_at) : '';
+  const title = heading(`Pedido ${order.order_ref || orderNumber(order)} · ${order.buyer}`, stamp + expiration);
+  const download = element('a', 'button outline export-pdf', 'Baixar PDF');
+  download.href = '/api/orders/' + order.id + '/report.pdf';
+  download.setAttribute('download', '');
+  download.insertAdjacentHTML('afterbegin', icon('download'));
+  title.append(download);
+  return title;
+}
+
+function detail(order, notice) {
+  const area = $('#detail');
   const files = attachments(order, notice);
   const form = makeForm(order, async (data) => {
     if (data.deleted) {
@@ -708,10 +734,10 @@ function detail(order, notice) {
       return;
     }
     Object.assign(order, data, { media: order.media });
-    area.firstElementChild.replaceWith(heading(`Pedido ${order.order_ref || orderNumber(order)} · ${order.buyer}`, stamp + (order.expires_at ? ' · Exclusão em ' + date.format(order.expires_at) : '')));
+    area.firstElementChild.replaceWith(detailHeading(order));
     say($('.form-footer .message', form), 'Alterações salvas.');
   });
-  area.replaceChildren(heading(`Pedido ${order.order_ref || orderNumber(order)} · ${order.buyer}`, stamp + expiration), form, files);
+  area.replaceChildren(detailHeading(order), form, files);
   icons(area);
   show('detail');
 }
@@ -870,7 +896,12 @@ $('#login-form').addEventListener('submit', async event => {
   const button = $('button', form);
   button.disabled = true;
   try {
-    await api('/session', { method: 'POST', headers: { authorization: 'Bearer ' + form.elements.key.value.trim() } });
+    const password = form.elements.secret.value;
+    if (state.passwordLogin) {
+      await send('/session', 'POST', { username: form.elements.username.value.trim(), password });
+    } else {
+      await api('/session', { method: 'POST', headers: { authorization: 'Bearer ' + password.trim() } });
+    }
     form.reset();
     await loadOrders();
     show('overview');
@@ -886,11 +917,16 @@ const dateText = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long
 $('#today').innerHTML = icon('calendar');
 $('#today').append(dateText);
 try {
-  state.demo = (await api('/config')).demo;
+  const config = await api('/config');
+  state.demo = config.demo;
+  state.passwordLogin = config.login === 'password';
+  $('#account-user').hidden = !state.passwordLogin;
+  $('#account-user input').required = state.passwordLogin;
+  $('#account-secret').textContent = state.passwordLogin ? 'Senha' : 'Chave de acesso';
   $('#demo').hidden = !state.demo;
   await loadOrders();
   show('overview');
 } catch (error) {
   show('login');
-  if (error.message !== 'Chave de acesso inválida.') say($('#login .message'), 'Servidor indisponível. ' + error.message, true);
+  if (error.status !== 401) say($('#login .message'), 'Servidor indisponível. ' + error.message, true);
 }

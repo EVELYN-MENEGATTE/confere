@@ -12,7 +12,7 @@ O pedido aparece na lista somente depois de salvo. Rascunhos abandonados e seus 
 
 ## Testar o painel
 
-Com Node.js 24, Python 3, FFmpeg, Tesseract, ImageMagick e libzbar instalados, execute:
+Com Node.js 24, Python 3 com ReportLab, Pillow e fontes DejaVu, FFmpeg, Tesseract, ImageMagick e libzbar instalados, execute:
 
 ```sh
 npm run demo
@@ -22,16 +22,23 @@ Abra a porta 3000 no ambiente de desenvolvimento. O modo de demonstração usa p
 
 ## Hospedar o servidor
 
-O projeto inclui Docker Compose com o servidor, o banco SQLite em volume persistente e HTTPS por Caddy. Em um servidor persistente com Docker Compose e portas 80 e 443 acessíveis, aponte o DNS do domínio para a máquina e crie um arquivo `.env` ao lado de `compose.yaml`:
+O projeto inclui Docker Compose com o servidor, banco SQLite em volume persistente e HTTPS por Caddy. Aponte o DNS do seu domínio para o servidor e copie `.env.example` para `.env`. Preencha `CONFERE_DOMAIN`, `CONFERE_USER` e `CONFERE_PASSWORD` com uma senha forte, depois execute `docker compose up -d --build`.
 
-```dotenv
-CONFERE_DOMAIN=pedidos.seudominio.com.br
-CONFERE_TOKEN=substitua_por_uma_chave_aleatoria_longa
-```
+O painel tem uma conta definida pelo administrador e nenhuma tela de cadastro. A sessão dura oito horas. Use `CONFERE_TOKEN` apenas se precisar conectar a versão nativa existente ou outro cliente que use a API. Gere essa chave com `openssl rand -hex 32`. Uma instalação que ainda use somente `CONFERE_TOKEN` pode acessar o painel pela chave até configurar usuário e senha.
 
-Gere uma chave própria com `openssl rand -hex 32`. Execute `docker compose up -d --build`. Use o endereço HTTPS e a mesma chave no navegador e no iPhone. A instalação é de uso individual e usa uma única chave compartilhada pelos dispositivos. A chave fica no Keychain no iPhone e o navegador recebe uma sessão de oito horas.
+Para executar sem Docker, defina as variáveis no ambiente, rode `npm start` e use um proxy HTTPS. `CONFERE_DATA` define o diretório persistente. O servidor inclui o modelo português [tessdata_best 4.1.0](https://github.com/tesseract-ocr/tessdata_best/tree/4.1.0), sob licença Apache 2.0 em `server/tessdata/LICENSE`.
 
-Para executar sem Docker, configure `CONFERE_TOKEN`, rode `npm start` e coloque o serviço atrás do seu proxy HTTPS. `CONFERE_DATA` define o diretório persistente. O servidor inclui o modelo português [tessdata_best 4.1.0](https://github.com/tesseract-ocr/tessdata_best/tree/4.1.0), sob licença Apache 2.0 em `server/tessdata/LICENSE`. A leitura roda no próprio servidor.
+### Armazenar arquivos no Supabase
+
+1. Adicione `SUPABASE_URL` e `SUPABASE_SECRET_KEY` ao `.env`. Para projetos com chave legada, use `SUPABASE_SERVICE_ROLE_KEY` no lugar da chave secreta. Essas chaves ficam no servidor.
+2. Reinicie o serviço com `docker compose up -d`. O Confere cria o bucket privado `confere-media` no primeiro envio, se ele ainda não existir. Você pode escolher outro nome privado com `SUPABASE_BUCKET`.
+3. Novas fotos, etiquetas e vídeos são enviados ao bucket. O banco SQLite continua guardando os pedidos e a localização dos anexos. Os arquivos locais anteriores continuam acessíveis pelo volume. O prazo para exclusão também vale para arquivos no Supabase.
+
+O bucket e o projeto precisam admitir o tamanho dos vídeos enviados. Use o mesmo projeto e bucket ao trocar as credenciais de uma instalação que já enviou arquivos. Sem as variáveis do Supabase, os novos arquivos ficam no armazenamento local do servidor.
+
+### Exportar a conferência
+
+Abra um pedido salvo e escolha **Baixar PDF**. O relatório reúne os dados do pedido, a data do cadastro e a da exportação, a etiqueta e as fotos anexadas em uma página A4. O fuso padrão é `America/Sao_Paulo` e pode ser configurado em `CONFERE_TIME_ZONE`.
 
 ## Instalar no iPhone
 
@@ -56,5 +63,5 @@ O IPA assinado sai em `ios/Build/IPA`. Instale no dispositivo registrado pelo Xc
 - Fotos são codificadas em JPEG com a resolução em pixels preservada. O compressor tenta chegar abaixo de 1 MB, com variação conforme os detalhes da imagem. Vídeos são convertidos em MP4/H.264, com resolução limitada à faixa de Full HD em capturas nativas e lado maior de até 1920 pixels no servidor.
 - O app usa memória para as fotos. Usa arquivos temporários durante o envio e a reprodução de vídeos e os remove ao terminar. Uma nova abertura do app limpa temporários remanescentes de uma interrupção. O servidor remove o arquivo recebido após concluir ou falhar a compressão, e só mantém o anexo final.
 - Você pode anexar quantas fotos e vídeos precisar, conforme o espaço do servidor. O tamanho máximo por envio é 40 MB para foto, 2 GB para vídeo e 30 MB para foto usada na leitura da etiqueta. Cada arquivo é processado individualmente.
-- A chave **Apagar após 60 dias** vale para cada pedido e pode ser desligada no formulário antes da expiração. O prazo começa no cadastro. Ao expirar, o pedido deixa de aparecer imediatamente. O servidor apaga o registro e os arquivos ao iniciar e na checagem periódica a cada minuto. Cópias de segurança externas têm a retenção definida pelo administrador do servidor.
+- A opção **Apagar após 60 dias** já vem marcada nos novos pedidos web. Você pode desligá-la na conferência ou editar a configuração de um pedido salvo antes da expiração. O prazo começa no cadastro. Ao expirar, o pedido deixa de aparecer imediatamente. O servidor apaga o registro e os arquivos ao iniciar e na checagem periódica a cada minuto. Cópias de segurança externas têm a retenção definida pelo administrador do servidor.
 - O OCR e a leitura de QR code acontecem no servidor. A etapa funciona melhor com uma foto nítida da etiqueta inteira, sem reflexos. Abra a foto salva para conferir qualquer informação ausente. A transcrição integral é usada em memória para localizar os campos durante a leitura web.
