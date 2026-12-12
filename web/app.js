@@ -42,7 +42,7 @@ const orderNumber = (order) => '#' + String(order.number).padStart(4, '0');
 const sizeLabel = (size) => size >= 1_000_000 ? `${(size / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${brNum.format(Math.ceil(size / 1000))} KB`;
 const labelFields = ['buyer', 'tracking', 'invoice_key', 'printed_at', 'order_ref', 'postal_code', 'platform'];
 const attachmentCount = (order) => order.media.length + Number(Boolean(order.label_photo));
-const state = { view: 'overview', records: [], demo: false, passwordLogin: false, locked: false, pending: 0 };
+const state = { view: 'overview', records: [], demo: false, passwordLogin: false, browserProcessing: false, locked: false, pending: 0 };
 const sections = ['overview', 'orders', 'new', 'detail', 'login'];
 const views = { overview: 'Visão geral', orders: 'Pedidos', new: 'Novo pedido', detail: 'Detalhes do pedido', login: 'Entrar' };
 
@@ -164,6 +164,19 @@ function payload(form) {
 }
 
 async function preparePhoto(blob, label = false) {
+  if (state.browserProcessing) {
+    const { imageCanvas } = await import('/assets/portable.mjs');
+    try {
+      const canvas = await imageCanvas(blob, label ? 3200 : Infinity);
+      let output;
+      for (const quality of label ? [.91, .83, .72] : [.87, .77, .64, .52, .42]) {
+        output = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+        if (output && output.size <= 1_000_000) return output;
+      }
+      if (output) return output;
+    } catch { /* The browser may not be able to decode a selected file. */ }
+    throw new Error('Não foi possível preparar a foto. Tente uma imagem em JPEG.');
+  }
   if (!globalThis.createImageBitmap) return blob;
   let image;
   try {
@@ -250,8 +263,23 @@ async function readLabel(form, file, order) {
   submit.disabled = true;
   say(result, 'Lendo a etiqueta e salvando a foto…');
   try {
-    const image = file.size > 15_000_000 ? await preparePhoto(file, true) : file;
-    const data = await api('/orders/' + order.id + '/label', { method: 'POST', body: image });
+    const path = '/orders/' + order.id + '/label';
+    let data;
+    if (state.browserProcessing) {
+      const { scanLabel } = await import('/assets/portable.mjs');
+      const savePhoto = async () => {
+        const image = await preparePhoto(file, true);
+        const photo = await api(path, { method: 'POST', body: image, headers: { 'x-confere-bytes': String(image.size) } });
+        order.label_photo = photo.label_photo;
+        showLabelPhoto(form, order);
+        return photo;
+      };
+      const [photo, reading] = await Promise.all([savePhoto(), scanLabel(file).catch(() => ({}))]);
+      data = { ...photo, ...reading };
+    } else {
+      const image = file.size > 15_000_000 ? await preparePhoto(file, true) : file;
+      data = await api(path, { method: 'POST', body: image });
+    }
     order.label_photo = data.label_photo;
     showLabelPhoto(form, order);
     let missingFields = false;
@@ -669,10 +697,12 @@ function attachments(order, notice, options = {}) {
       while (queue.length) {
         const { file, type, id } = queue[0];
         say(status, `Enviando e comprimindo ${file.name || (type === 'photo' ? 'foto' : 'vídeo')}…`);
-        const body = type === 'photo' ? await preparePhoto(file) : file;
+        const portable = state.browserProcessing ? await import('/assets/portable.mjs') : null;
+        const body = type === 'photo' ? await preparePhoto(file) : portable ? await portable.prepareVideo(file) : file;
         const query = new URLSearchParams({ type, upload_id: id, name: file.name || (type === 'photo' ? 'Foto do produto' : 'Vídeo do produto') });
         if (options.draft) query.set('draft', '1');
-        const media = await api(`/orders/${order.id}/media?${query}`, { method: 'POST', body });
+        const headers = portable ? { 'x-confere-bytes': String(body.size) } : {};
+        const media = await api(`/orders/${order.id}/media?${query}`, { method: 'POST', body, headers });
         order.media.push(media);
         queue.shift();
         renderAssets(order, area, remove);
@@ -716,9 +746,26 @@ function detailHeading(order) {
   const stamp = `Registrado em ${date.format(order.created_at)} às ${time.format(order.created_at)}`;
   const expiration = order.expires_at ? ' · Exclusão em ' + date.format(order.expires_at) : '';
   const title = heading(`Pedido ${order.order_ref || orderNumber(order)} · ${order.buyer}`, stamp + expiration);
-  const download = element('a', 'button outline export-pdf', 'Baixar PDF');
-  download.href = '/api/orders/' + order.id + '/report.pdf';
-  download.setAttribute('download', '');
+  const download = element(state.browserProcessing ? 'button' : 'a', 'button outline export-pdf', 'Baixar PDF');
+  if (state.browserProcessing) {
+    const status = element('span', 'message');
+    status.setAttribute('role', 'status');
+    download.type = 'button';
+    download.addEventListener('click', async () => {
+      download.disabled = true;
+      say(status, 'Preparando PDF…');
+      try {
+        const { downloadPDF } = await import('/assets/portable.mjs');
+        await downloadPDF(order);
+        say(status, 'PDF gerado.');
+      } catch (error) { say(status, error.message, true); }
+      finally { download.disabled = false; }
+    });
+    title.append(status);
+  } else {
+    download.href = '/api/orders/' + order.id + '/report.pdf';
+    download.setAttribute('download', '');
+  }
   download.insertAdjacentHTML('afterbegin', icon('download'));
   title.append(download);
   return title;
@@ -804,7 +851,7 @@ capture.addEventListener('click', async () => {
         return;
       }
       const mimeType = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'].find(type => MediaRecorder.isTypeSupported(type));
-      recorder = new MediaRecorder(cameraStream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 2_800_000, audioBitsPerSecond: 80_000 });
+      recorder = new MediaRecorder(cameraStream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: state.browserProcessing ? 1_700_000 : 2_800_000, audioBitsPerSecond: 80_000 });
       const parts = [];
       recorder.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
       recorder.onerror = () => {
@@ -919,6 +966,7 @@ $('#today').append(dateText);
 try {
   const config = await api('/config');
   state.demo = config.demo;
+  state.browserProcessing = config.browserProcessing === true;
   state.passwordLogin = config.login === 'password';
   $('#account-user').hidden = !state.passwordLogin;
   $('#account-user input').required = state.passwordLogin;

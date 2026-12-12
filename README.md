@@ -20,7 +20,17 @@ npm run demo
 
 Abra a porta 3000 no ambiente de desenvolvimento. O modo de demonstração usa pedidos fictícios e um banco isolado em `data/demo`. Use apenas dados fictícios na prévia. Para testar a câmera pelo celular, abra o painel por HTTPS. No Safari, você pode adicionar o painel à tela de início pelo menu Compartilhar.
 
-## Hospedar o servidor
+## Hospedar no Cloudflare Free
+
+O Worker em `cloudflare/worker.mjs` atende o painel web. No Cloudflare, a leitura da etiqueta, a compressão e o PDF são processados no navegador. Os pedidos, os anexos e as sessões ficam em um Durable Object com SQLite. O navegador usa a memória durante o processamento e o envio. A versão Docker usa os utilitários do servidor.
+
+- O Worker usa a classe `ConfereOrders` com o binding `ORDERS`. Ao criar o Worker, inclua a migração `v1` com `new_sqlite_classes: ["ConfereOrders"]` e publique `worker.mjs` e `orders.mjs` como módulos ES. Em atualizações, mantenha o mesmo Durable Object para preservar os registros.
+- Defina `CONFERE_REVISION` com o commit publicado no GitHub, `CONFERE_USER` com o usuário definido pelo administrador e `CONFERE_PASSWORD` como segredo do Worker. O Worker serve os arquivos web do commit configurado, com cache, e encaminha apenas os caminhos públicos fixos. A API exige sessão.
+- A retenção de 60 dias é marcada por padrão. Os pedidos expiram na data calculada e uma tarefa horária remove os registros e os anexos vencidos. Rascunhos expiram após 24 horas de inatividade.
+- A versão gratuita reserva até 850 MB para anexos. Cada foto pode ter até 12 MB e cada vídeo até 90 MB. O limite total de espaço e as cotas do Cloudflare Free se aplicam ao conjunto de pedidos. O navegador comprime os vídeos gravados no painel e tenta converter os vídeos importados em navegadores com suporte a WebCodecs.
+- O armazenamento opcional no Supabase descrito abaixo está disponível na instalação Docker.
+
+## Hospedar com Docker
 
 O projeto inclui Docker Compose com o servidor, banco SQLite em volume persistente e HTTPS por Caddy. Aponte o DNS do seu domínio para o servidor e copie `.env.example` para `.env`. Preencha `CONFERE_DOMAIN`, `CONFERE_USER` e `CONFERE_PASSWORD` com uma senha forte, depois execute `docker compose up -d --build`.
 
