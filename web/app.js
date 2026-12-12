@@ -42,9 +42,9 @@ const orderNumber = (order) => '#' + String(order.number).padStart(4, '0');
 const sizeLabel = (size) => size >= 1_000_000 ? `${(size / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${brNum.format(Math.ceil(size / 1000))} KB`;
 const labelFields = ['buyer', 'tracking', 'invoice_key', 'printed_at', 'order_ref', 'postal_code', 'platform'];
 const attachmentCount = (order) => order.media.length + Number(Boolean(order.label_photo));
-const state = { view: 'overview', records: [], demo: false, passwordLogin: false, browserProcessing: false, locked: false, pending: 0 };
-const sections = ['overview', 'orders', 'new', 'detail', 'login'];
-const views = { overview: 'Visão geral', orders: 'Pedidos', new: 'Novo pedido', detail: 'Detalhes do pedido', login: 'Entrar' };
+const state = { view: 'overview', records: [], demo: false, passwordLogin: true, browserProcessing: false, locked: true, pending: 0 };
+const sections = ['overview', 'orders', 'new', 'detail'];
+const views = { overview: 'Visão geral', orders: 'Pedidos', new: 'Novo pedido', detail: 'Detalhes do pedido' };
 
 function say(node, text, error = false) {
   node.textContent = text;
@@ -133,6 +133,19 @@ async function loadOrders() {
 function show(view) {
   state.view = view;
   state.locked = view === 'login';
+  if (state.locked) {
+    $('.shell').hidden = true;
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    state.records = [];
+    $('#detail').replaceChildren();
+    $('#new').replaceChildren();
+    batchFlow = null;
+    renderList();
+    $('#login').hidden = false;
+    $('#login-form').elements[state.passwordLogin ? 'username' : 'secret'].focus();
+    return;
+  }
+  $('#login').hidden = true;
   sections.forEach(section => {
     $('#' + section).hidden = section !== view && !(view === 'overview' && section === 'orders');
   });
@@ -141,12 +154,12 @@ function show(view) {
     item.classList.toggle('active', active);
     if (active) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
-    item.disabled = state.locked;
   });
   $('#crumb').textContent = views[view];
-  $('#logout').hidden = state.locked || state.demo;
+  $('#logout').hidden = state.demo;
   $('#order-title').textContent = view === 'orders' ? 'Todos os pedidos' : 'Pedidos recentes';
   if (['orders', 'overview'].includes(view)) renderList();
+  $('.shell').hidden = false;
   window.scrollTo(0, 0);
 }
 
@@ -926,12 +939,8 @@ $('#filter').addEventListener('change', renderList);
 $('#logout').addEventListener('click', async () => {
   try {
     await api('/session', { method: 'DELETE' });
-    state.records = [];
-    $('#detail').replaceChildren();
-    $('#new').replaceChildren();
-    batchFlow = null;
     rememberDraft(null);
-    renderList();
+    say($('#login .message'), '');
     show('login');
   } catch (error) {
     alert(error.message);
@@ -942,6 +951,7 @@ $('#login-form').addEventListener('submit', async event => {
   const form = event.target;
   const button = $('button', form);
   button.disabled = true;
+  say($('.message', form), '');
   try {
     const password = form.elements.secret.value;
     if (state.passwordLogin) {

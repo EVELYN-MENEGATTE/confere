@@ -107,7 +107,7 @@ tbody tr:hover { background: #fcfbff; }
 .text-button svg { width: 14px; height: 14px; }
 .demo-badge { font-size: 10px; padding: 4px 6px; border-radius: 5px; background: #fff4e7; color: #7d4a1a; }
 .page-heading { margin-bottom: 20px; }
-.page-heading h1, .login h1 { font-size: clamp(26px, 4vw, 38px); letter-spacing: -.06em; margin-top: 7px; }
+.page-heading h1 { font-size: clamp(26px, 4vw, 38px); letter-spacing: -.06em; margin-top: 7px; }
 .form-card { padding: 20px; margin-bottom: 15px; }
 .form-card h2 { font-size: 18px; }
 .scan-card, .form-retention { display: flex; align-items: flex-start; gap: 14px; }
@@ -134,8 +134,9 @@ textarea { resize: vertical; }
 .asset small { color: var(--muted); }
 .asset-preview { min-height: 92px; display: grid; place-items: center; color: #6351c8; }
 .asset-preview img { width: 100%; height: 92px; object-fit: cover; border-radius: 5px; }
-.login { max-width: 480px; margin: 28px auto; }
-.login label { margin: 20px 0 12px; }
+#login { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: 20px; }
+.login { display: grid; gap: 14px; width: min(100%, 360px); }
+.login .message:empty { margin: 0; min-height: 0; }
 dialog { width: min(95vw, 660px); max-height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 13px; color: var(--ink); }
 dialog::backdrop { background: #131525ab; }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 17px; border-bottom: 1px solid var(--line); }

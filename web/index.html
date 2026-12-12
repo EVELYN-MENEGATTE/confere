@@ -12,7 +12,7 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <div class="shell">
+  <div class="shell" hidden>
     <aside class="sidebar">
       <a class="brand" href="/" aria-label="Página inicial"><span class="brand-mark" data-icon="box"></span><span>Confere<span class="brand-dot">.</span></span></a>
       <div class="nav-area">
@@ -64,20 +64,17 @@
         </section>
         <section id="new" hidden></section>
         <section id="detail" hidden></section>
-        <section id="login" hidden>
-          <form class="form-card login" id="login-form">
-            <span class="stat-icon indigo" data-icon="lock"></span>
-            <h1>Acessar Confere</h1>
-            <p>Entre com a conta fornecida pelo administrador para consultar e registrar pedidos.</p>
-            <label id="account-user" hidden>Usuário<input name="username" type="text" autocomplete="username" autocapitalize="none"></label>
-            <label><span id="account-secret">Chave de acesso</span><input name="secret" type="password" autocomplete="current-password" required></label>
-            <button class="button primary">Entrar<span data-icon="arrow"></span></button>
-            <p class="message" role="status"></p>
-          </form>
-        </section>
       </div>
     </main>
   </div>
+  <main id="login" aria-label="Login do Confere" hidden>
+    <form class="form-card login" id="login-form" method="post">
+      <label id="account-user">Usuário<input name="username" type="text" autocomplete="username" autocapitalize="none" required></label>
+      <label><span id="account-secret">Senha</span><input name="secret" type="password" autocomplete="current-password" required></label>
+      <button class="button primary" type="submit">Entrar</button>
+      <p class="message" role="status"></p>
+    </form>
+  </main>
   <dialog id="camera"><div class="dialog-head"><h2>Capturar</h2><button type="button" class="icon-button" data-close="camera" aria-label="Fechar câmera" data-icon="x"></button></div><div class="dialog-body"><video muted playsinline autoplay></video><p class="camera-hint" hidden>Deixe o QR code e todo o texto visíveis. Mantenha a câmera firme.</p><p class="message" role="status"></p><button class="button primary" id="capture">Capturar</button></div></dialog>
   <dialog id="viewer"><div class="dialog-head"><h2>Arquivo</h2><button type="button" class="icon-button" data-close="viewer" aria-label="Fechar arquivo" data-icon="x"></button></div><div class="dialog-body"></div></dialog>
   <template id="batch-flow">
