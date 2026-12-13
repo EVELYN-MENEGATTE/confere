@@ -377,13 +377,21 @@ export class ConfereOrders {
       if (!order) throw error('Página não encontrada.', 404);
       const [, id, asset, fileId] = order;
       let row = this.lookup(id);
+      if (!asset && method === 'DELETE' && (!row || row.number !== null)) {
+        this.sql.exec('DELETE FROM orders WHERE id=? AND number IS NOT NULL', id);
+        return json({ deleted: true });
+      }
       if (!row) throw error('Pedido não encontrado.', 404);
       if (asset && !fileId && method === 'POST') return await this.upload(request, url, row, asset === 'label');
       if (asset) {
         const item = asset === 'label'
           ? this.first("SELECT * FROM files WHERE order_id=? AND kind='label' AND ready=1", id)
           : this.first("SELECT * FROM files WHERE order_id=? AND id=? AND kind!='label' AND ready=1", id, fileId ?? '');
-        if (asset === 'media' && fileId && method === 'DELETE' && row.number === null) {
+        if (method === 'DELETE' && (asset === 'label' ? !fileId : fileId)) {
+          const expected = url.searchParams.get('v');
+          if (asset === 'label' && item && expected && item.id !== expected) {
+            throw error('A foto da etiqueta mudou. Reabra o pedido para conferir.', 409);
+          }
           if (item) this.sql.exec('DELETE FROM files WHERE id=?', item.id);
           return json({ deleted: true });
         }

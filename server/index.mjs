@@ -438,6 +438,20 @@ const server = http.createServer(async (req, res) => {
         if (!photo) throw new RequestError(404, 'Foto da etiqueta não encontrada.');
         return await mediaResponse(req, res, photo, 'photo');
       }
+      if (req.method === 'DELETE') {
+        if (scanning.has(id)) throw new RequestError(409, 'Aguarde a leitura da etiqueta.');
+        const photo = shippingByOrder.get(id)?.photo_id;
+        const expected = url.searchParams.get('v');
+        if (photo && expected && photo !== expected) throw new RequestError(409, 'A foto da etiqueta mudou. Reabra o pedido para conferir.');
+        if (photo) {
+          scanning.add(id);
+          try {
+            await storage.remove(photo, 'photo');
+            db.prepare('UPDATE shipping_labels SET photo_id=NULL WHERE order_id=? AND photo_id=?').run(id, photo);
+          } finally { scanning.delete(id); }
+        }
+        return json(res, 200, { deleted: true });
+      }
       if (req.method !== 'POST') throw new RequestError(405, 'Operação indisponível.');
       if (scanning.has(id)) throw new RequestError(409, 'Já existe uma leitura em andamento.');
       scanning.add(id);
@@ -490,6 +504,14 @@ const server = http.createServer(async (req, res) => {
     if (!match) throw new RequestError(404, 'Página não encontrada.');
     const [, id, mediaId] = match;
     const row = lookup(id);
+    if (req.method === 'DELETE' && path === '/api/orders/' + id && (!row || row.number > 0)) {
+      if (row) {
+        if (scanning.has(id) || uploads.has(id)) throw new RequestError(409, 'Aguarde o envio das mídias.');
+        db.prepare('UPDATE orders SET expires_at=? WHERE id=?').run(Date.now(), id);
+        await removeOrder(id);
+      }
+      return json(res, 200, { deleted: true });
+    }
     if (!row) throw new RequestError(404, 'Pedido não encontrado.');
     if (path.endsWith('/media') && req.method === 'POST') {
       const type = url.searchParams.get('type');
@@ -551,7 +573,7 @@ const server = http.createServer(async (req, res) => {
         else uploads.delete(id);
       }
     }
-    if (mediaId && req.method === 'DELETE' && row.number < 0) {
+    if (mediaId && req.method === 'DELETE') {
       const media = db.prepare('SELECT * FROM media WHERE id=? AND order_id=?').get(mediaId, id);
       if (media) {
         await storage.remove(media.id, media.type);

@@ -230,6 +230,11 @@ dialog::backdrop { background: #131525ab; }
 .key-field { font-family: ui-monospace, monospace; }
 .order-reference { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .label-photo { padding: 9px 12px; }
+.remove-label { margin-top: 8px; }
+.label-photo-status:empty { display: none; }
+.button.danger { color: #a12635; border-color: #e5bfc5; }
+.button.danger:hover { background: #fff2f3; }
+.detail-actions { margin-top: 12px; }
 .label-photo-button { display: flex; align-items: center; gap: 10px; border: 0; border-radius: 9px; width: 100%; color: inherit; background: transparent; text-align: left; padding: 4px; }
 .label-photo-button img { width: 65px; height: 46px; object-fit: contain; border-radius: 5px; background: #f2f0fa; }
 .label-photo-button strong, .label-photo-button small { display: block; }

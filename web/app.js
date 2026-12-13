@@ -217,10 +217,27 @@ async function preparePhoto(blob, label = false) {
 function showLabelPhoto(form, order) {
   const card = $('.label-photo', form);
   card.hidden = !order?.label_photo;
+  const removal = $('.remove-label', card);
+  const status = $('.label-photo-status', card);
+  say(status, '');
   if (card.hidden) return;
-  const url = '/api/orders/' + order.id + '/label?v=' + encodeURIComponent(order.label_photo);
+  const path = '/orders/' + order.id + '/label?v=' + encodeURIComponent(order.label_photo);
+  const url = '/api' + path;
   $('img', card).src = url;
-  $('button', card).onclick = () => openAsset(order, { type: 'photo', name: 'Foto da etiqueta', url });
+  $('.label-photo-button', card).onclick = () => openAsset(order, { type: 'photo', name: 'Foto da etiqueta', url });
+  removal.onclick = async () => {
+    if (form.dataset.scanning) return say(status, 'Aguarde a leitura da etiqueta.', true);
+    if (!window.confirm('Excluir a foto da etiqueta deste pedido?')) return;
+    removal.disabled = true;
+    state.pending++;
+    try {
+      await api(path, { method: 'DELETE' });
+      order.label_photo = null;
+      $('img', card).removeAttribute('src');
+      card.hidden = true;
+    } catch (error) { say(status, error.message, true); }
+    finally { state.pending--; removal.disabled = false; }
+  };
 }
 
 let scanAudio;
@@ -660,7 +677,8 @@ function renderAssets(order, area, remove) {
     if (remove) {
       const control = element('button', 'icon-button remove-asset');
       control.type = 'button';
-      control.setAttribute('aria-label', 'Remover ' + media.name);
+      control.setAttribute('aria-label', 'Excluir ' + media.name);
+      control.title = 'Excluir arquivo';
       control.innerHTML = icon('x');
       control.addEventListener('click', async () => { control.disabled = true; await remove(media); control.disabled = false; });
       tile.append(control);
@@ -678,7 +696,8 @@ function attachments(order, notice, options = {}) {
   let active = false;
   let removals = 0;
   const progress = () => options.progress?.(active || queue.length > 0 || removals > 0);
-  const remove = options.draft ? async (media) => {
+  const remove = async (media) => {
+    if (!options.draft && !window.confirm(`Excluir o arquivo “${media.name}” deste pedido?`)) return;
     removals += 1;
     state.pending += 1;
     progress();
@@ -694,7 +713,7 @@ function attachments(order, notice, options = {}) {
       state.pending -= 1;
       progress();
     }
-  } : null;
+  };
   const retry = element('button', 'button outline', 'Reenviar arquivos');
   retry.type = 'button';
   retry.hidden = true;
@@ -755,7 +774,7 @@ function attachments(order, notice, options = {}) {
   renderAssets(order, area, remove);
   return area;
 }
-function detailHeading(order) {
+function detailHeading(order, removeOrder) {
   const stamp = `Registrado em ${date.format(order.created_at)} às ${time.format(order.created_at)}`;
   const expiration = order.expires_at ? ' · Exclusão em ' + date.format(order.expires_at) : '';
   const title = heading(`Pedido ${order.order_ref || orderNumber(order)} · ${order.buyer}`, stamp + expiration);
@@ -780,7 +799,12 @@ function detailHeading(order) {
     download.setAttribute('download', '');
   }
   download.insertAdjacentHTML('afterbegin', icon('download'));
-  title.append(download);
+  const remove = element('button', 'button outline danger', 'Excluir pedido');
+  remove.type = 'button';
+  remove.addEventListener('click', () => removeOrder(remove));
+  const controls = element('div', 'actions detail-actions');
+  controls.append(download, remove);
+  title.append(controls);
   return title;
 }
 
@@ -794,10 +818,24 @@ function detail(order, notice) {
       return;
     }
     Object.assign(order, data, { media: order.media });
-    area.firstElementChild.replaceWith(detailHeading(order));
+    area.firstElementChild.replaceWith(detailHeading(order, removeOrder));
     say($('.form-footer .message', form), 'Alterações salvas.');
   });
-  area.replaceChildren(detailHeading(order), form, files);
+  async function removeOrder(control) {
+    const status = $('.form-footer .message', form);
+    if (state.pending || form.dataset.scanning) return say(status, 'Aguarde o processamento das mídias.', true);
+    if (!window.confirm('Excluir este pedido e todas as fotos e vídeos dele?')) return;
+    control.disabled = true;
+    state.pending++;
+    try {
+      await api('/orders/' + order.id, { method: 'DELETE' });
+      state.records = state.records.filter(current => current.id !== order.id);
+      area.replaceChildren();
+      show('orders');
+    } catch (error) { say(status, error.message, true); }
+    finally { state.pending--; control.disabled = false; }
+  }
+  area.replaceChildren(detailHeading(order, removeOrder), form, files);
   icons(area);
   show('detail');
 }
