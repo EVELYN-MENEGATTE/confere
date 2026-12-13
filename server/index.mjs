@@ -342,6 +342,18 @@ const server = http.createServer(async (req, res) => {
       req.resume();
       return json(res, 401, { error: 'Entre para acessar os pedidos.' });
     }
+    if (path === '/api/orders' && req.method === 'DELETE') {
+      const { ids } = await readJSON(req);
+      if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== 'string' || !uuid.test(id))) {
+        throw new RequestError(400, 'Seleção de pedidos inválida.');
+      }
+      if (ids.some(id => scanning.has(id) || uploads.has(id))) throw new RequestError(409, 'Aguarde o envio das mídias.');
+      const expire = db.prepare('UPDATE orders SET expires_at=? WHERE id=? AND number>0');
+      const now = Date.now();
+      transaction(() => { for (const id of new Set(ids)) expire.run(now, id); });
+      void purge();
+      return json(res, 200, { deleted: true });
+    }
     if (path === '/api/orders' && req.method === 'GET') {
       return json(res, 200, db.prepare('SELECT * FROM orders WHERE number>0 AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC, number DESC').all(Date.now()).map(view));
     }

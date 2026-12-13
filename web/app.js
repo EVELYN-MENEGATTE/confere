@@ -40,11 +40,13 @@ const normalized = (value) => value.toLowerCase().normalize('NFD').replace(/\p{D
 const brNum = new Intl.NumberFormat('pt-BR');
 const orderNumber = (order) => '#' + String(order.number).padStart(4, '0');
 const sizeLabel = (size) => size >= 1_000_000 ? `${(size / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${brNum.format(Math.ceil(size / 1000))} KB`;
-const labelFields = ['buyer', 'tracking', 'invoice_key', 'printed_at', 'order_ref', 'postal_code', 'platform'];
+const labelFields = ['buyer', 'tracking', 'invoice_key', 'order_ref', 'postal_code', 'platform'];
 const attachmentCount = (order) => order.media.length + Number(Boolean(order.label_photo));
 const state = { view: 'overview', records: [], demo: false, passwordLogin: true, browserProcessing: false, locked: true, pending: 0 };
 const sections = ['overview', 'orders', 'new', 'detail'];
 const views = { overview: 'Visão geral', orders: 'Pedidos', new: 'Novo pedido', detail: 'Detalhes do pedido' };
+const selectedOrders = new Set();
+let visibleOrderIds = [], deletingOrders = false;
 
 function say(node, text, error = false) {
   node.textContent = text;
@@ -76,12 +78,22 @@ function rowFor(order, index) {
   identity.append(element('strong', '', order.buyer), element('small', 'desktop-order-context', desktopContext),
     element('small', 'mobile-order-context', mobileContext));
   person.append(element('span', 'avatar c' + index % 4, initials), identity);
+  if (state.view === 'orders') {
+    const checkbox = element('input', 'select-order');
+    checkbox.type = 'checkbox';
+    checkbox.setAttribute('aria-label', 'Selecionar pedido ' + orderNumber(order));
+    checkbox.dataset.orderId = order.id;
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) selectedOrders.add(order.id);
+      else selectedOrders.delete(order.id);
+      renderOrderSelection();
+    });
+    person.prepend(checkbox);
+  }
   const buyer = element('td');
   buyer.append(person);
   const timestamp = element('td', 'date-cell');
-  const [labelDate, labelTime] = (order.printed_at || '—').split(' ');
-  timestamp.append(element('span', '', labelDate));
-  if (labelTime) timestamp.append(element('small', '', labelTime));
+  timestamp.append(element('span', '', date.format(order.created_at)), element('small', '', time.format(order.created_at)));
   const tracking = element('td', 'code', order.tracking || '—');
   const reference = element('td', 'code order-reference', order.order_ref || '—');
   if (order.order_ref) reference.title = order.order_ref;
@@ -112,7 +124,26 @@ function renderList() {
   const recent = state.view === 'overview' && !search && filter === 'all';
   const visible = recent ? filtered.slice(0, 5) : filtered;
   const rows = $('#rows');
-  rows.replaceChildren(...visible.map(rowFor));
+  const grouped = new Map();
+  if (state.view === 'orders') {
+    for (const order of visible) {
+      const platform = order.platform || 'Sem plataforma';
+      if (!grouped.has(platform)) grouped.set(platform, []);
+      grouped.get(platform).push(order);
+    }
+  }
+  rows.replaceChildren(...(grouped.size ? [...grouped].flatMap(([platform, orders]) => {
+    const heading = element('tr', 'platform-row');
+    const cell = element('th', '', platform);
+    cell.colSpan = 6;
+    heading.append(cell);
+    return [heading, ...orders.map(rowFor)];
+  }) : visible.map(rowFor)));
+  $('#bulk-orders').hidden = state.view !== 'orders';
+  visibleOrderIds = state.view === 'orders' ? visible.map(order => order.id) : [];
+  const visibleIds = new Set(visibleOrderIds);
+  for (const id of selectedOrders) if (!visibleIds.has(id)) selectedOrders.delete(id);
+  renderOrderSelection();
   if (!visible.length) {
     const row = element('tr');
     const cell = element('td', 'empty', search || filter !== 'all' ? 'Nenhum pedido encontrado.' : 'Nenhum pedido registrado.');
@@ -125,6 +156,20 @@ function renderList() {
   $('#media-count').textContent = brNum.format(records.reduce((total, order) => total + attachmentCount(order), 0));
   $('#table-count').textContent = visible.length === filtered.length ? `${visible.length} ${visible.length === 1 ? 'pedido' : 'pedidos'}` : `${visible.length} de ${filtered.length} pedidos`;
   $('#view-all').hidden = state.view !== 'overview';
+}
+
+function renderOrderSelection() {
+  const all = $('#select-orders');
+  all.checked = visibleOrderIds.length > 0 && selectedOrders.size === visibleOrderIds.length;
+  all.indeterminate = selectedOrders.size > 0 && !all.checked;
+  all.disabled = deletingOrders || !visibleOrderIds.length;
+  const remove = $('#delete-orders');
+  remove.disabled = deletingOrders || !selectedOrders.size;
+  remove.textContent = selectedOrders.size ? `Excluir selecionados (${selectedOrders.size})` : 'Excluir selecionados';
+  for (const input of document.querySelectorAll('#rows .select-order')) {
+    input.checked = selectedOrders.has(input.dataset.orderId);
+    input.disabled = deletingOrders;
+  }
 }
 async function loadOrders() {
   state.records = await api('/orders');
@@ -283,7 +328,7 @@ async function playScanSound() {
   }
 }
 
-async function readLabel(form, file, order) {
+async function readLabel(form, file, order, codes) {
   if (form.dataset.scanning) return;
   form.dataset.scanning = 'yes';
   const result = $('.scan-result', form);
@@ -304,7 +349,7 @@ async function readLabel(form, file, order) {
         showLabelPhoto(form, order);
         return photo;
       };
-      const [photo, reading] = await Promise.all([savePhoto(), scanLabel(file).catch(() => ({}))]);
+      const [photo, reading] = await Promise.all([savePhoto(), scanLabel(file, codes).catch(() => ({}))]);
       data = { ...photo, ...reading };
     } else {
       const image = file.size > 15_000_000 ? await preparePhoto(file, true) : file;
@@ -316,13 +361,13 @@ async function readLabel(form, file, order) {
     const filled = {};
     for (const key of labelFields) {
       const field = form.elements[key];
-      const original = before[key];
+      const original = before[key] || '';
       if (field.value === original && (!original.trim() || original === previousScan[key])) {
         field.value = data[key] || '';
         filled[key] = field.value;
       }
       const needsReview = !field.value.trim();
-      field.classList.toggle('needs-review', needsReview);
+      if (key !== 'platform') field.classList.toggle('needs-review', needsReview);
       if (needsReview) missingFields = true;
     }
     form.previousScan = filled;
@@ -375,7 +420,7 @@ function makeForm(order, saved, batch = null) {
     form.previousScan = { ...form.previousScan, buyer };
     form.elements.buyer.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  form.captureLabel = batch ? batch.scan : file => readLabel(form, file, order);
+  form.captureLabel = batch ? batch.scan : (file, _fromCamera, codes) => readLabel(form, file, order, codes);
   const labelInput = $('.label-input', form);
   labelInput.addEventListener('click', prepareScanSound);
   labelInput.addEventListener('change', event => {
@@ -454,7 +499,7 @@ async function newOrder(launchCamera = false) {
 
 function startLabelCamera() {
   const form = $('#new .order-form');
-  openCamera('label', file => form.captureLabel(file, true));
+  openCamera('label', (file, codes) => form.captureLabel(file, true, codes));
 }
 
 function beginBatch(count = 0, recovered = null, labelCamera = false) {
@@ -471,7 +516,7 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
   let uploading = false;
   const batch = {
     step: recovered ? 2 : 1,
-    scan: (file, fromCamera) => start(file, fromCamera),
+    scan: (file, fromCamera, codes) => start(file, fromCamera, 2, codes),
     save,
   };
   const form = makeForm(recovered, null, batch);
@@ -495,6 +540,14 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
   skip.type = 'button';
   skip.addEventListener('click', () => start());
   $('.actions', scanCard).append(skip);
+  const steps = [...shell.querySelectorAll('[data-step]')];
+  for (const button of steps) {
+    button.addEventListener('click', () => {
+      const step = Number(button.dataset.step);
+      if (draft || step === 1) go(step);
+      else void start(null, false, step);
+    });
+  }
   const mediaStep = element('div', 'batch-media');
   const mediaFooter = element('div', 'batch-footer');
   const retake = element('button', 'text-button', 'Rever etiqueta');
@@ -525,10 +578,11 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
   function render() {
     const step = batch.step;
     $('.batch-exit', shell).disabled = busy || scanning || uploading;
-    shell.querySelectorAll('.batch-steps li').forEach((item, i) => {
-      item.classList.toggle('done', i + 1 < step);
-      if (i + 1 === step) item.setAttribute('aria-current', 'step');
-      else item.removeAttribute('aria-current');
+    steps.forEach((button, i) => {
+      button.disabled = busy || scanning;
+      button.classList.toggle('done', i + 1 < step);
+      if (i + 1 === step) button.setAttribute('aria-current', 'step');
+      else button.removeAttribute('aria-current');
     });
     scanCard.hidden = step !== 1;
     mediaStep.hidden = step !== 2;
@@ -558,7 +612,7 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
     window.scrollTo(0, 0);
   }
 
-  async function start(file, fromCamera = false) {
+  async function start(file, fromCamera = false, step = 2, codes) {
     if (busy || scanning) return;
     busy = true;
     state.pending += 1;
@@ -574,9 +628,9 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
       scanning = Boolean(file);
       busy = false;
       say(notice, '');
-      go(2);
+      go(step);
       if (file) {
-        const scanned = await readLabel(form, file, draft);
+        const scanned = await readLabel(form, file, draft, codes);
         if (scanned) await send('/drafts/' + draftId, 'PATCH', payload(form));
       }
     } catch (error) {
@@ -843,8 +897,11 @@ function detail(order, notice) {
 const camera = $('#camera');
 const preview = $('video', camera);
 const capture = $('#capture');
-let cameraStream, recorder, captureType, onCaptured;
+const automaticCapture = $('#auto-capture');
+let cameraStream, recorder, captureType, onCaptured, scanTimer, detectedCodes;
 function stopCamera() {
+  clearTimeout(scanTimer);
+  detectedCodes = undefined;
   if (recorder && recorder.state !== 'inactive') {
     recorder.ondataavailable = null;
     recorder.onstop = null;
@@ -856,10 +913,46 @@ function stopCamera() {
   preview.srcObject = null;
 }
 camera.addEventListener('close', stopCamera);
+
+async function scanCamera(stream, status) {
+  let read;
+  try {
+    if (state.browserProcessing) {
+      const { readCameraCodes } = await import('/assets/portable.mjs');
+      const canvas = document.createElement('canvas');
+      read = () => readCameraCodes(preview, canvas);
+    } else if (globalThis.BarcodeDetector) {
+      const detector = new BarcodeDetector();
+      read = async () => (await detector.detect(preview)).map(({ rawValue, format }) => ({ text: rawValue, format }));
+    } else throw new Error();
+    let previous = [];
+    const tick = async () => {
+      if (!camera.open || cameraStream !== stream || capture.disabled) return;
+      try {
+        const codes = automaticCapture.checked ? await read() : [];
+        if (!camera.open || cameraStream !== stream || capture.disabled) return;
+        if (automaticCapture.checked && codes.some(code => previous.some(item => item.text === code.text))) {
+          detectedCodes = codes;
+          capture.click();
+          return;
+        }
+        previous = codes;
+        scanTimer = setTimeout(tick, 350);
+      } catch {
+        if (camera.open && cameraStream === stream) say(status, 'Leitor automático indisponível. Use Capturar.');
+      }
+    };
+    await tick();
+  } catch {
+    if (camera.open && cameraStream === stream) say(status, 'Leitor automático indisponível. Use Capturar.');
+  }
+}
+
 async function openCamera(type, receive) {
   captureType = type;
   onCaptured = receive;
-  $('.camera-hint', camera).hidden = type !== 'label';
+  $('.camera-scan', camera).hidden = type !== 'label';
+  if (type === 'label') prepareScanSound();
   $('h2', camera).textContent = ({ label: 'Fotografar etiqueta', photo: 'Tirar foto', video: 'Gravar vídeo' })[type];
   const status = $('.message', camera);
   capture.textContent = type === 'video' ? 'Começar gravação' : 'Capturar';
@@ -886,6 +979,7 @@ async function openCamera(type, receive) {
     await preview.play();
     capture.disabled = false;
     say(status, '');
+    if (type === 'label') void scanCamera(stream, status);
   } catch {
     stopCamera();
     say(status, 'Câmera indisponível. Confira a permissão ou selecione um arquivo.', true);
@@ -921,9 +1015,13 @@ capture.addEventListener('click', async () => {
       return;
     }
     capture.disabled = true;
+    const codes = detectedCodes;
+    detectedCodes = undefined;
+    const stream = cameraStream;
+    const receive = onCaptured;
     let file;
-    const track = cameraStream.getVideoTracks()[0];
-    if (window.ImageCapture) {
+    const track = stream.getVideoTracks()[0];
+    if (window.ImageCapture && !codes) {
       try {
         file = await new ImageCapture(track).takePhoto();
       } catch {
@@ -938,8 +1036,9 @@ capture.addEventListener('click', async () => {
       file = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .93));
     }
     if (!file) throw new Error();
+    if (!camera.open || cameraStream !== stream) return;
     camera.close();
-    onCaptured(new File([file], captureType === 'label' ? 'Etiqueta.jpg' : 'Foto do produto.jpg', { type: file.type || 'image/jpeg' }));
+    receive(new File([file], captureType === 'label' ? 'Etiqueta.jpg' : 'Foto do produto.jpg', { type: file.type || 'image/jpeg' }), codes);
   } catch {
     capture.disabled = false;
     say(status, 'Não foi possível capturar. Tente novamente.', true);
@@ -951,11 +1050,11 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const { view, order, action, close, camera: kind } = button.dataset;
   if (close) $('#' + close).close();
-  if (state.locked) return;
+  if (state.locked || deletingOrders) return;
   if (kind) {
     if (kind === 'label') {
       const form = button.closest('form');
-      if (!form.dataset.scanning) openCamera(kind, file => form.captureLabel(file, true));
+      if (!form.dataset.scanning) openCamera(kind, (file, codes) => form.captureLabel(file, true, codes));
     } else openCamera(kind, file => button.closest('.attachments').enqueue(file, kind));
     return;
   }
@@ -974,6 +1073,40 @@ document.addEventListener('click', async event => {
 $('#viewer').addEventListener('close', () => $('.dialog-body', $('#viewer')).replaceChildren());
 $('#search').addEventListener('input', renderList);
 $('#filter').addEventListener('change', renderList);
+$('#select-orders').addEventListener('change', event => {
+  selectedOrders.clear();
+  if (event.target.checked) for (const id of visibleOrderIds) selectedOrders.add(id);
+  renderOrderSelection();
+});
+$('#delete-orders').addEventListener('click', async () => {
+  if (deletingOrders || !selectedOrders.size) return;
+  const ids = [...selectedOrders];
+  const label = ids.length === 1 ? '1 pedido' : `${ids.length} pedidos`;
+  if (!window.confirm(`Excluir ${label} e todos os anexos?`)) return;
+  const status = $('#bulk-orders .message');
+  deletingOrders = true;
+  state.pending++;
+  renderOrderSelection();
+  say(status, 'Excluindo pedidos…');
+  let removed = 0;
+  try {
+    for (let start = 0; start < ids.length; start += 500) {
+      const batch = ids.slice(start, start + 500);
+      await send('/orders', 'DELETE', { ids: batch });
+      const deleted = new Set(batch);
+      state.records = state.records.filter(order => !deleted.has(order.id));
+      removed += batch.length;
+      renderList();
+    }
+    say(status, `${label} ${ids.length === 1 ? 'excluído' : 'excluídos'}.`);
+  } catch (error) {
+    say(status, removed ? `${removed} de ${ids.length} excluídos. ${error.message}` : error.message, true);
+  } finally {
+    deletingOrders = false;
+    state.pending--;
+    renderOrderSelection();
+  }
+});
 $('#logout').addEventListener('click', async () => {
   try {
     await api('/session', { method: 'DELETE' });

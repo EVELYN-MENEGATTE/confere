@@ -56,8 +56,13 @@
               <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Buscar por pedido, nome, rastreio ou plataforma" aria-label="Buscar pedidos"></label>
               <label class="filter"><span data-icon="filter"></span><select id="filter" aria-label="Filtrar pedidos"><option value="all">Todos os pedidos</option><option value="today">Registrados hoje</option><option value="expiring">Exclusão em 60 dias</option><option value="attached">Com arquivos</option></select></label>
             </div>
+            <div class="bulk-orders" id="bulk-orders" hidden>
+              <label><input type="checkbox" id="select-orders"> Selecionar visíveis</label>
+              <button class="button outline danger" type="button" id="delete-orders" disabled>Excluir selecionados</button>
+              <p class="message" role="status"></p>
+            </div>
             <div class="table-scroll">
-              <table><thead><tr><th>Destinatário</th><th>Nº do pedido</th><th>Rastreio</th><th>Impressão</th><th>Arquivos</th><th><span class="sr-only">Abrir pedido</span></th></tr></thead><tbody id="rows"></tbody></table>
+              <table><thead><tr><th>Destinatário</th><th>Nº do pedido</th><th>Rastreio</th><th>Registro</th><th>Arquivos</th><th><span class="sr-only">Abrir pedido</span></th></tr></thead><tbody id="rows"></tbody></table>
             </div>
             <div class="table-footer"><span id="table-count" aria-live="polite"></span><span class="demo-badge" id="demo" hidden>Dados de demonstração</span><button class="text-button" id="view-all" data-view="orders">Ver todos<span data-icon="arrow"></span></button></div>
           </div>
@@ -75,13 +80,15 @@
       <p class="message" role="status"></p>
     </form>
   </main>
-  <dialog id="camera"><div class="dialog-head"><h2>Capturar</h2><button type="button" class="icon-button" data-close="camera" aria-label="Fechar câmera" data-icon="x"></button></div><div class="dialog-body"><video muted playsinline autoplay></video><p class="camera-hint" hidden>Deixe o QR code e todo o texto visíveis. Mantenha a câmera firme.</p><p class="message" role="status"></p><button class="button primary" id="capture">Capturar</button></div></dialog>
+  <dialog id="camera"><div class="dialog-head"><h2>Capturar</h2><button type="button" class="icon-button" data-close="camera" aria-label="Fechar câmera" data-icon="x"></button></div><div class="dialog-body"><video muted playsinline autoplay></video><div class="camera-scan" hidden><p class="camera-hint">Enquadre a etiqueta inteira para ler o QR code ou o código de barras.</p><label><input type="checkbox" id="auto-capture" checked> Capturar automaticamente ao ler o código</label></div><p class="message" role="status"></p><button class="button primary" id="capture">Capturar</button></div></dialog>
   <dialog id="viewer"><div class="dialog-head"><h2>Arquivo</h2><button type="button" class="icon-button" data-close="viewer" aria-label="Fechar arquivo" data-icon="x"></button></div><div class="dialog-body"></div></dialog>
   <template id="batch-flow">
     <div class="batch-flow">
       <header class="page-heading batch-heading"><div><h1>Cadastro em lote</h1><p class="batch-count" aria-live="polite"></p></div><button class="text-button batch-exit" type="button">Encerrar lote</button></header>
       <ol class="batch-steps" aria-label="Etapas do cadastro">
-        <li><span>1</span>Etiqueta</li><li><span>2</span>Mídias</li><li><span>3</span>Conferir</li>
+        <li><button type="button" data-step="1"><span aria-hidden="true">1</span>Etiqueta</button></li>
+        <li><button type="button" data-step="2"><span aria-hidden="true">2</span>Mídias</button></li>
+        <li><button type="button" data-step="3"><span aria-hidden="true">3</span>Conferir</button></li>
       </ol>
       <p class="batch-notice message" role="status"></p>
     </div>
@@ -111,18 +118,23 @@
               <div class="buyer-review" hidden><p class="message" aria-live="polite"></p><button type="button" class="text-button" hidden>Usar nome lido</button></div>
             </div>
             <label>CEP do destinatário<input name="postal_code" maxlength="9" inputmode="numeric" placeholder="00000-000"></label>
-            <label>Plataforma<select name="platform">
-              <option value="">Selecione a plataforma</option><option>Amazon</option><option>Shopee</option><option>Mercado Livre</option><option>Outra</option>
-            </select></label>
             <label>Número do pedido<input name="order_ref" maxlength="90" placeholder="Número na etiqueta"></label>
             <label>Código de rastreio<input name="tracking" maxlength="300" placeholder="Código da transportadora"></label>
           </div>
         </fieldset>
+        <fieldset class="label-group platform-options">
+          <legend>Plataforma</legend>
+          <div class="platform-choices">
+            <label><input type="radio" name="platform" value="Amazon">Amazon</label>
+            <label><input type="radio" name="platform" value="Shopee">Shopee</label>
+            <label><input type="radio" name="platform" value="Mercado Livre">Mercado Livre</label>
+            <label><input type="radio" name="platform" value="Outra">Outra</label>
+          </div>
+        </fieldset>
         <fieldset class="label-group">
-          <legend>Nota fiscal e impressão</legend>
+          <legend>Nota fiscal</legend>
           <div class="form-grid">
             <label class="wide">Chave de acesso da NF-e<input class="key-field" name="invoice_key" maxlength="44" inputmode="numeric" pattern="[0-9]{44}" title="44 dígitos" placeholder="44 dígitos"></label>
-            <label>Impressão no UpSeller<input name="printed_at" maxlength="32" placeholder="dd/mm/aaaa hh:mm:ss"></label>
           </div>
         </fieldset>
       </div>

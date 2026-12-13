@@ -341,6 +341,16 @@ export class ConfereOrders {
       if (path === '/api/session') return await this.session(request);
       await this.authorize(request);
       const now = Date.now();
+      if (path === '/api/orders' && method === 'DELETE') {
+        const { ids } = await bodyJSON(request);
+        if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== 'string' || !idPattern.test(id))) {
+          throw error('Seleção de pedidos inválida.');
+        }
+        this.ctx.storage.transactionSync(() => {
+          for (const id of new Set(ids)) this.sql.exec('DELETE FROM orders WHERE id=? AND number IS NOT NULL', id);
+        });
+        return json({ deleted: true });
+      }
       if (path === '/api/orders' && method === 'GET') {
         const grouped = new Map();
         for (const item of this.sql.exec('SELECT id,order_id,kind,name,bytes FROM files WHERE ready=1 ORDER BY created_at,id')) {

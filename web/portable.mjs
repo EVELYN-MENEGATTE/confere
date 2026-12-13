@@ -58,17 +58,30 @@ function loadOCR() {
 }
 
 let barcodeReady;
-async function symbols(canvas) {
+async function readBarcodes(canvas, maxNumberOfSymbols = 12) {
   barcodeReady ??= loadScript('zxing.js').then(() => ZXingWASM.prepareZXingModule({
     overrides: { locateFile: () => '/assets/zxing_reader.wasm' }, fireImmediately: true,
   })).catch(error => { barcodeReady = null; throw error; });
+  await barcodeReady;
+  const image = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  return ZXingWASM.readBarcodes(image, {
+    formats: ['QRCode', 'Code128', 'Code39', 'DataMatrix', 'ITF', 'EAN-13', 'EAN-8', 'UPC-A'], maxNumberOfSymbols,
+    tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true,
+  });
+}
+
+export async function readCameraCodes(video, canvas) {
+  if (!video.videoWidth || !video.videoHeight) return [];
+  const scale = Math.min(1, 1440 / Math.max(video.videoWidth, video.videoHeight));
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, canvas.width, canvas.height);
+  return (await readBarcodes(canvas, 6)).filter(code => code.text).map(({ text, format }) => ({ text, format }));
+}
+
+async function symbols(canvas) {
   try {
-    await barcodeReady;
-    const image = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-    const codes = await ZXingWASM.readBarcodes(image, {
-      formats: ['QRCode', 'Code128', 'Code39', 'DataMatrix', 'ITF'], maxNumberOfSymbols: 12,
-      tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true,
-    });
+    const codes = await readBarcodes(canvas);
     const text = (group) => [...new Set(group.map(item => item.text))];
     const qr = codes.filter(item => item.format === 'QRCode');
     const ctx = canvas.getContext('2d');
@@ -282,10 +295,19 @@ async function getName(worker, winner, scanned) {
   }
 }
 
-async function recognize(blob) {
+async function recognize(blob, liveCodes) {
   const canvas = paper(await imageCanvas(blob, 2600));
   const [worker, codes] = await Promise.all([loadOCR().catch(() => null), symbols(canvas)]);
-  if (!worker) return evaluate(readWords(''), codes).result;
+  for (const { text, format } of liveCodes) {
+    const values = format === 'QRCode' ? codes.qr : codes.barcodes;
+    if (!values.includes(text)) values.push(text);
+  }
+  const liveTracking = [...new Set(liveCodes.flatMap(({ text, format }) => {
+    if (format === 'QRCode') return extractLabel('', text).tracking || [];
+    return /^(Code128|Code39|ITF)$/.test(format) && /^(?=.*\d)[0-9A-Z-]{8,32}$/i.test(text) ? [text] : [];
+  }))];
+  const applyLiveTracking = result => liveTracking.length === 1 && !result.tracking ? { ...result, tracking: liveTracking[0] } : result;
+  if (!worker) return applyLiveTracking(evaluate(readWords(''), codes).result);
   const read = async (source, mode) => {
     await worker.setParameters({ tessedit_pageseg_mode: mode });
     const { data } = await worker.recognize(source, {}, { tsv: true });
@@ -323,15 +345,15 @@ async function recognize(blob) {
       if (scanned.buyer && !scanned.review.buyerUnclear) break;
     }
     if (scanned.platform && !scanned.invoice_key) scanned.invoice_key = await readInvoice(worker, winner, codes).catch(() => '');
-    return scanned;
+    return applyLiveTracking(scanned);
   } catch {
-    return evaluate(readWords(''), codes).result;
+    return applyLiveTracking(evaluate(readWords(''), codes).result);
   }
 }
 
 let scanQueue = Promise.resolve();
-export function scanLabel(file) {
-  const next = scanQueue.then(() => recognize(file));
+export function scanLabel(file, liveCodes = []) {
+  const next = scanQueue.then(() => recognize(file, liveCodes));
   scanQueue = next.catch(() => {});
   return next;
 }
@@ -397,7 +419,7 @@ export async function downloadPDF(order) {
     left, height - 70, 9, width - left * 2, font, shade);
   const information = [
     ['Destinatário', order.buyer], ['Plataforma', order.platform], ['Número do pedido', reference],
-    ['Rastreio', order.tracking], ['CEP', order.postal_code], ['Impressão no UpSeller', order.printed_at],
+    ['Rastreio', order.tracking], ['CEP', order.postal_code],
     ['Chave de acesso da NF-e', order.invoice_key],
   ];
   let y = height - 104;
