@@ -295,8 +295,9 @@ async function getName(worker, winner, scanned) {
   }
 }
 
-async function recognize(blob, liveCodes) {
-  const canvas = paper(await imageCanvas(blob, 2600));
+async function recognize(blob, liveCodes, { detailed, stillReviewing = () => true }) {
+  if (detailed && !stillReviewing()) return {};
+  const canvas = paper(await imageCanvas(blob, detailed ? 3200 : 2600));
   const [worker, codes] = await Promise.all([loadOCR().catch(() => null), symbols(canvas)]);
   for (const { text, format } of liveCodes) {
     const values = format === 'QRCode' ? codes.qr : codes.barcodes;
@@ -309,13 +310,23 @@ async function recognize(blob, liveCodes) {
   const applyLiveTracking = result => liveTracking.length === 1 && !result.tracking ? { ...result, tracking: liveTracking[0] } : result;
   if (!worker) return applyLiveTracking(evaluate(readWords(''), codes).result);
   const read = async (source, mode) => {
+    if (detailed && !stillReviewing()) throw new Error('Leitura cancelada.');
     await worker.setParameters({ tessedit_pageseg_mode: mode });
     const { data } = await worker.recognize(source, {}, { tsv: true });
     return { ...evaluate(readWords(data.tsv || ''), codes), canvas: source };
   };
   try {
     const upright = codes.angle ? rotate(canvas, codes.angle) : canvas;
-    const candidates = [await read(upright, '11'), await read(upright, '6')];
+    const candidates = [];
+    if (detailed) {
+      const contrast = document.createElement('canvas');
+      contrast.width = upright.width;
+      contrast.height = upright.height;
+      const context = contrast.getContext('2d', { alpha: false });
+      context.filter = 'grayscale(1) contrast(1.45)';
+      context.drawImage(upright, 0, 0);
+      candidates.push(await read(contrast, '11'), await read(contrast, '6'), await read(upright, '3'));
+    } else candidates.push(await read(upright, '11'), await read(upright, '6'));
     if (!candidates.some(item => item.result.buyer)) {
       const turns = canvas.width > canvas.height ? [-90, 90, 180, 0] : [180, 90, -90, 0];
       for (const angle of turns.filter(turn => turn !== (codes.angle || 0))) {
@@ -352,8 +363,8 @@ async function recognize(blob, liveCodes) {
 }
 
 let scanQueue = Promise.resolve();
-export function scanLabel(file, liveCodes = []) {
-  const next = scanQueue.then(() => recognize(file, liveCodes));
+export function scanLabel(file, liveCodes = [], options = {}) {
+  const next = scanQueue.then(() => recognize(file, liveCodes, options));
   scanQueue = next.catch(() => {});
   return next;
 }

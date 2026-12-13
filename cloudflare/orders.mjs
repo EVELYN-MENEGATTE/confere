@@ -177,7 +177,6 @@ export class ConfereOrders {
       this.sql.exec('UPDATE orders SET data=?, expires_at=? WHERE id=?', JSON.stringify(data), now + DAY, id);
       return json(this.view(this.lookup(id)));
     }
-    if (!data.buyer) throw error('Informe o nome do comprador.');
     if (this.first('SELECT 1 FROM files WHERE order_id=? AND ready=0 LIMIT 1', id)) throw error('Aguarde o envio das mídias.', 409);
     this.ctx.storage.transactionSync(() => {
       const { value } = this.first("UPDATE settings SET value=value+1 WHERE key='next_order' RETURNING value");
@@ -413,7 +412,6 @@ export class ConfereOrders {
         row = this.lookup(id);
         if (!row) throw error('Pedido não encontrado.', 404);
         const data = fields({ ...JSON.parse(row.data), ...input });
-        if (!data.buyer) throw error('Informe o nome do comprador.');
         const expiry = typeof input.autoDelete === 'boolean' ? expires(row.created_at, input.autoDelete) : row.expires_at;
         if (expiry !== null && expiry <= Date.now()) {
           this.sql.exec('DELETE FROM orders WHERE id=?', id);

@@ -41,8 +41,9 @@ const brNum = new Intl.NumberFormat('pt-BR');
 const orderNumber = (order) => '#' + String(order.number).padStart(4, '0');
 const sizeLabel = (size) => size >= 1_000_000 ? `${(size / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${brNum.format(Math.ceil(size / 1000))} KB`;
 const labelFields = ['buyer', 'tracking', 'invoice_key', 'order_ref', 'postal_code', 'platform'];
+const needsConfirmation = order => labelFields.some(key => !order[key]?.trim());
 const attachmentCount = (order) => order.media.length + Number(Boolean(order.label_photo));
-const state = { view: 'overview', records: [], demo: false, passwordLogin: true, browserProcessing: false, locked: true, pending: 0 };
+const state = { view: 'overview', orderTab: 'ready', records: [], demo: false, passwordLogin: true, browserProcessing: false, locked: true, pending: 0 };
 const sections = ['overview', 'orders', 'new', 'detail'];
 const views = { overview: 'Visão geral', orders: 'Pedidos', new: 'Novo pedido', detail: 'Detalhes do pedido' };
 const selectedOrders = new Set();
@@ -70,12 +71,13 @@ const send = (path, method, data) => api(path, { method, body: JSON.stringify(da
 function rowFor(order, index) {
   const row = element('tr');
   const person = element('div', 'person');
-  const initials = order.buyer.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+  const buyerName = order.buyer.trim() || 'Sem destinatário';
+  const initials = buyerName.split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
   const identity = element('div');
   const context = order.postal_code || 'Cadastro ' + orderNumber(order);
   const desktopContext = [order.platform, context].filter(Boolean).join(' · ');
   const mobileContext = [order.platform, order.order_ref || context].filter(Boolean).join(' · ');
-  identity.append(element('strong', '', order.buyer), element('small', 'desktop-order-context', desktopContext),
+  identity.append(element('strong', '', buyerName), element('small', 'desktop-order-context', desktopContext),
     element('small', 'mobile-order-context', mobileContext));
   person.append(element('span', 'avatar c' + index % 4, initials), identity);
   if (state.view === 'orders') {
@@ -118,6 +120,7 @@ function renderList() {
   const search = normalized($('#search').value.trim());
   const filter = $('#filter').value;
   const filtered = records.filter(order => {
+    if (state.view === 'orders' && needsConfirmation(order) !== (state.orderTab === 'pending')) return false;
     const matches = normalized([order.buyer, order.tracking, order.invoice_key, order.order_ref, order.postal_code, order.platform, orderNumber(order)].join(' ')).includes(search);
     return matches && ({ today: isToday(order.created_at), expiring: Boolean(order.expires_at), attached: attachmentCount(order) > 0 }[filter] ?? true);
   });
@@ -140,13 +143,20 @@ function renderList() {
     return [heading, ...orders.map(rowFor)];
   }) : visible.map(rowFor)));
   $('#bulk-orders').hidden = state.view !== 'orders';
+  $('#order-tabs').hidden = state.view !== 'orders';
+  for (const button of document.querySelectorAll('[data-order-tab]')) {
+    const active = button.dataset.orderTab === state.orderTab;
+    button.setAttribute('aria-pressed', String(active));
+    const count = records.filter(order => needsConfirmation(order) === (button.dataset.orderTab === 'pending')).length;
+    button.textContent = (button.dataset.orderTab === 'pending' ? 'Pendentes' : 'Conferidos') + ` (${count})`;
+  }
   visibleOrderIds = state.view === 'orders' ? visible.map(order => order.id) : [];
   const visibleIds = new Set(visibleOrderIds);
   for (const id of selectedOrders) if (!visibleIds.has(id)) selectedOrders.delete(id);
   renderOrderSelection();
   if (!visible.length) {
     const row = element('tr');
-    const cell = element('td', 'empty', search || filter !== 'all' ? 'Nenhum pedido encontrado.' : 'Nenhum pedido registrado.');
+    const cell = element('td', 'empty', search || filter !== 'all' || (state.view === 'orders' && records.length) ? 'Nenhum pedido encontrado.' : 'Nenhum pedido registrado.');
     cell.colSpan = 6;
     row.append(cell);
     rows.append(row);
@@ -181,6 +191,7 @@ function show(view) {
   if (state.locked) {
     $('.shell').hidden = true;
     for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    document.querySelectorAll('.order-form').forEach(releaseLabelPreview);
     state.records = [];
     $('#detail').replaceChildren();
     $('#new').replaceChildren();
@@ -259,19 +270,37 @@ async function preparePhoto(blob, label = false) {
     image?.close();
   }
 }
+function releaseLabelPreview(form) {
+  if (form.previewUrl) URL.revokeObjectURL(form.previewUrl);
+  form.previewUrl = null;
+  form.pendingLabel = null;
+}
+
+function updateCompleteness(form) {
+  const status = $('.order-completeness', form);
+  say(status, needsConfirmation(payload(form)) ? 'Com campos em branco, este pedido ficará em Pendentes.' : '');
+}
+
 function showLabelPhoto(form, order) {
   const card = $('.label-photo', form);
-  card.hidden = !order?.label_photo;
+  const local = form.previewUrl;
+  card.hidden = !local && !order?.label_photo;
   const removal = $('.remove-label', card);
   const status = $('.label-photo-status', card);
   say(status, '');
   if (card.hidden) return;
-  const path = '/orders/' + order.id + '/label?v=' + encodeURIComponent(order.label_photo);
-  const url = '/api' + path;
+  const path = order.label_photo ? '/orders/' + order.id + '/label?v=' + encodeURIComponent(order.label_photo) : '';
+  const url = local || '/api' + path;
+  $('.label-photo-caption', card).textContent = local ? 'Será enviada ao salvar a conferência' : 'Salva no servidor · Abrir foto';
   $('img', card).src = url;
   $('.label-photo-button', card).onclick = () => openAsset(order, { type: 'photo', name: 'Foto da etiqueta', url });
   removal.onclick = async () => {
     if (form.dataset.scanning) return say(status, 'Aguarde a leitura da etiqueta.', true);
+    if (local) {
+      releaseLabelPreview(form);
+      showLabelPhoto(form, order);
+      return;
+    }
     if (!window.confirm('Excluir a foto da etiqueta deste pedido?')) return;
     removal.disabled = true;
     state.pending++;
@@ -283,6 +312,19 @@ function showLabelPhoto(form, order) {
     } catch (error) { say(status, error.message, true); }
     finally { state.pending--; removal.disabled = false; }
   };
+}
+
+async function saveLabelPhoto(form, order) {
+  const file = form.pendingLabel;
+  if (!file) return;
+  const image = state.browserProcessing || file.size > 15_000_000 ? await preparePhoto(file, true) : file;
+  const result = await api('/orders/' + order.id + '/label', {
+    method: 'POST', body: image,
+    headers: state.browserProcessing ? { 'x-confere-bytes': String(image.size) } : {},
+  });
+  order.label_photo = result.label_photo;
+  if (form.pendingLabel === file) releaseLabelPreview(form);
+  showLabelPhoto(form, order);
 }
 
 let scanAudio;
@@ -331,46 +373,44 @@ async function playScanSound() {
 async function readLabel(form, file, order, codes) {
   if (form.dataset.scanning) return;
   form.dataset.scanning = 'yes';
-  const result = $('.scan-result', form);
-  const submit = $('button[type="submit"]', form);
+  releaseLabelPreview(form);
+  form.pendingLabel = file;
+  form.previewUrl = URL.createObjectURL(file);
+  showLabelPhoto(form, order);
+  const status = $('.scan-result', form);
   const before = payload(form);
   const previousScan = form.previousScan || {};
-  submit.disabled = true;
-  say(result, 'Lendo a etiqueta e salvando a foto…');
-  try {
-    const path = '/orders/' + order.id + '/label';
-    let data;
-    if (state.browserProcessing) {
-      const { scanLabel } = await import('/assets/portable.mjs');
-      const savePhoto = async () => {
-        const image = await preparePhoto(file, true);
-        const photo = await api(path, { method: 'POST', body: image, headers: { 'x-confere-bytes': String(image.size) } });
-        order.label_photo = photo.label_photo;
-        showLabelPhoto(form, order);
-        return photo;
-      };
-      const [photo, reading] = await Promise.all([savePhoto(), scanLabel(file, codes).catch(() => ({}))]);
-      data = { ...photo, ...reading };
-    } else {
-      const image = file.size > 15_000_000 ? await preparePhoto(file, true) : file;
-      data = await api(path, { method: 'POST', body: image });
-    }
-    order.label_photo = data.label_photo;
-    showLabelPhoto(form, order);
-    let missingFields = false;
-    const filled = {};
+  const filled = {};
+  say(status, 'Lendo a etiqueta…');
+
+  function applyReading(data, onlyEmpty = false) {
     for (const key of labelFields) {
       const field = form.elements[key];
       const original = before[key] || '';
-      if (field.value === original && (!original.trim() || original === previousScan[key])) {
-        field.value = data[key] || '';
+      const unchanged = field.value === original && (!original.trim() || original === previousScan[key]);
+      if (data[key] && (onlyEmpty ? !field.value.trim() : unchanged)) {
+        field.value = data[key];
         filled[key] = field.value;
       }
-      const needsReview = !field.value.trim();
-      if (key !== 'platform') field.classList.toggle('needs-review', needsReview);
-      if (needsReview) missingFields = true;
+      if (key !== 'platform') field.classList.toggle('needs-review', !field.value.trim());
     }
     form.previousScan = filled;
+    updateCompleteness(form);
+  }
+
+  const stillReviewing = () => form.isConnected && form.pendingLabel === file && !form.dataset.saving;
+  try {
+    let scan;
+    if (state.browserProcessing) {
+      const portable = await import('/assets/portable.mjs');
+      scan = (detailed = false) => portable.scanLabel(file, codes, { detailed, stillReviewing });
+    } else {
+      const image = file.size > 15_000_000 ? await preparePhoto(file, true) : file;
+      scan = () => api('/scan', { method: 'POST', body: image });
+    }
+    const data = await scan();
+    if (!stillReviewing()) return;
+    applyReading(data);
     const buyer = form.elements.buyer;
     const buyerReview = $('.buyer-review', form);
     const useReadName = $('button', buyerReview);
@@ -383,19 +423,24 @@ async function readLabel(form, file, order, codes) {
     say($('.message', buyerReview), differentName
       ? `Nome lido na nova imagem: ${data.buyer}`
       : uncertainName ? 'Confira a grafia do nome na etiqueta.' : '');
-    const n = labelFields.filter(key => data[key]).length;
-    if (!n) {
-      say(result, 'Foto salva no servidor. Não consegui ler os dados. Preencha os campos ou fotografe novamente.');
-    } else {
-      const missing = missingFields ? ' Complete os campos destacados.' : ' Confira os dados antes de salvar.';
-      say(result, 'Foto da etiqueta salva no servidor.' + missing);
-      void playScanSound();
+    if (labelFields.some(key => data[key])) void playScanSound();
+    if (!needsConfirmation(payload(form))) {
+      say(status, 'Leitura concluída. Confira os dados antes de salvar.');
+      return;
     }
-    return data;
-  } catch (error) {
-    say(result, error.message, true);
+    say(status, 'Segunda leitura em andamento. Você já pode conferir e salvar.');
+    void scan(true).then(extra => {
+      if (!stillReviewing()) return;
+      applyReading(extra, true);
+      say(status, needsConfirmation(payload(form))
+        ? 'Ainda faltam campos. Você pode completar agora ou salvar em Pendentes.'
+        : 'Leitura concluída. Confira os dados antes de salvar.');
+    }).catch(() => {
+      if (stillReviewing()) say(status, 'A segunda leitura falhou. Você pode preencher os dados ou salvar em Pendentes.');
+    });
+  } catch {
+    if (stillReviewing()) say(status, 'Não foi possível ler a etiqueta. Você pode preencher os dados ou salvar em Pendentes.', true);
   } finally {
-    submit.disabled = false;
     delete form.dataset.scanning;
   }
 }
@@ -412,6 +457,7 @@ function makeForm(order, saved, batch = null) {
   form.addEventListener('input', event => {
     if (event.target.value.trim()) event.target.classList.remove('needs-review');
     if (event.target === form.elements.buyer) $('.buyer-review', form).hidden = true;
+    updateCompleteness(form);
   });
   $('.buyer-review button', form).addEventListener('click', event => {
     const buyer = event.currentTarget.dataset.buyer;
@@ -430,6 +476,7 @@ function makeForm(order, saved, batch = null) {
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (form.dataset.scanning || form.dataset.saving) return;
     if (batch) {
       if (batch.step === 3) await batch.save(payload(form), event.submitter?.value !== 'finish');
       return;
@@ -437,16 +484,20 @@ function makeForm(order, saved, batch = null) {
     const button = $('button[type="submit"]', form);
     const status = $('.form-footer .message', form);
     button.disabled = true;
+    form.dataset.saving = 'yes';
     say(status, 'Salvando…');
     try {
+      if (order) await saveLabelPhoto(form, order);
       const data = await send(order ? '/orders/' + order.id : '/orders', order ? 'PATCH' : 'POST', payload(form));
       await saved(data);
     } catch (error) {
       say(status, error.message, true);
     } finally {
+      delete form.dataset.saving;
       button.disabled = false;
     }
   });
+  updateCompleteness(form);
   return form;
 }
 const draftKey = 'confere.batch.draft';
@@ -586,7 +637,7 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
     });
     scanCard.hidden = step !== 1;
     mediaStep.hidden = step !== 2;
-    for (const part of [$('.order-fields', form), $('.form-retention', form), saveFooter, sendMore, mediaSummary]) {
+    for (const part of [$('.order-fields', form), $('.form-retention', form), $('.order-completeness', form), saveFooter, sendMore, mediaSummary]) {
       part.hidden = step !== 3;
     }
     skip.textContent = draft ? 'Continuar para mídias' : 'Continuar sem foto';
@@ -630,8 +681,7 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
       say(notice, '');
       go(step);
       if (file) {
-        const scanned = await readLabel(form, file, draft, codes);
-        if (scanned) await send('/drafts/' + draftId, 'PATCH', payload(form));
+        await readLabel(form, file, draft, codes);
       }
     } catch (error) {
       say(notice, error.message, true);
@@ -646,11 +696,13 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
   async function save(fields, next) {
     if (busy || scanning || uploading || batch.step !== 3) return;
     busy = true;
+    form.dataset.saving = 'yes';
     state.pending += 1;
     render();
     const status = $('.form-footer .message', form);
     say(status, 'Salvando pedido…');
     try {
+      await saveLabelPhoto(form, draft);
       const order = await send('/drafts/' + draftId + '/save', 'POST', fields);
       rememberDraft(null);
       state.records = [order, ...state.records.filter(item => item.id !== order.id)];
@@ -660,11 +712,13 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
       } else {
         batchFlow = null;
         area.replaceChildren();
+        state.orderTab = needsConfirmation(order) ? 'pending' : 'ready';
         show('orders');
       }
     } catch (error) {
       say(status, error.message, true);
     } finally {
+      delete form.dataset.saving;
       busy = false;
       state.pending -= 1;
       if (batchFlow === batch) render();
@@ -678,6 +732,7 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
     render();
     try {
       if (draft) await api('/drafts/' + draftId, { method: 'DELETE' });
+      releaseLabelPreview(form);
       rememberDraft(null);
       batchFlow = null;
       area.replaceChildren();
@@ -831,7 +886,7 @@ function attachments(order, notice, options = {}) {
 function detailHeading(order, removeOrder) {
   const stamp = `Registrado em ${date.format(order.created_at)} às ${time.format(order.created_at)}`;
   const expiration = order.expires_at ? ' · Exclusão em ' + date.format(order.expires_at) : '';
-  const title = heading(`Pedido ${order.order_ref || orderNumber(order)} · ${order.buyer}`, stamp + expiration);
+  const title = heading(`Pedido ${order.order_ref || orderNumber(order)} · ${order.buyer || 'Sem destinatário'}`, stamp + expiration);
   const download = element(state.browserProcessing ? 'button' : 'a', 'button outline export-pdf', 'Baixar PDF');
   if (state.browserProcessing) {
     const status = element('span', 'message');
@@ -864,6 +919,7 @@ function detailHeading(order, removeOrder) {
 
 function detail(order, notice) {
   const area = $('#detail');
+  area.querySelectorAll('.order-form').forEach(releaseLabelPreview);
   const files = attachments(order, notice);
   const form = makeForm(order, async (data) => {
     if (data.deleted) {
@@ -872,6 +928,7 @@ function detail(order, notice) {
       return;
     }
     Object.assign(order, data, { media: order.media });
+    state.orderTab = needsConfirmation(order) ? 'pending' : 'ready';
     area.firstElementChild.replaceWith(detailHeading(order, removeOrder));
     say($('.form-footer .message', form), 'Alterações salvas.');
   });
@@ -884,6 +941,7 @@ function detail(order, notice) {
     try {
       await api('/orders/' + order.id, { method: 'DELETE' });
       state.records = state.records.filter(current => current.id !== order.id);
+      releaseLabelPreview(form);
       area.replaceChildren();
       show('orders');
     } catch (error) { say(status, error.message, true); }
@@ -914,7 +972,35 @@ function stopCamera() {
 }
 camera.addEventListener('close', stopCamera);
 
+function valueFromCode(text, field) {
+  const keys = field === 'invoice_key' ? ['chNFe', 'chave', 'p'] : ['tracking', 'tracking_code', 'rastreio', 'objeto', 'shipment_id', 'id'];
+  let values = [text];
+  try {
+    const url = new URL(text);
+    if (!['https:', 'http:'].includes(url.protocol)) return '';
+    values = keys.map(key => url.searchParams.get(key));
+  } catch {
+    if (text.startsWith('{')) {
+      try {
+        const data = JSON.parse(text);
+        values = keys.map(key => data?.[key]);
+      } catch { return ''; }
+    }
+  }
+  for (const value of values) {
+    if (typeof value !== 'string' && typeof value !== 'number') continue;
+    const clean = String(value).trim();
+    if (field === 'invoice_key') {
+      const key = clean.split('|', 1)[0].replace(/[ .-]/g, '');
+      if (/^\d{44}$/.test(key)) return key;
+    } else if (/^(?=.*\d)[a-z0-9_-]{6,40}$/i.test(clean)) return clean.toUpperCase();
+  }
+  return '';
+}
+
 async function scanCamera(stream, status) {
+  const field = captureType === 'tracking' || captureType === 'invoice_key' ? captureType : null;
+  const unavailable = field ? 'Leitor indisponível. Feche a câmera para digitar o código.' : 'Leitor automático indisponível. Use Capturar.';
   let read;
   try {
     if (state.browserProcessing) {
@@ -929,9 +1015,21 @@ async function scanCamera(stream, status) {
     const tick = async () => {
       if (!camera.open || cameraStream !== stream || capture.disabled) return;
       try {
-        const codes = automaticCapture.checked ? await read() : [];
+        const enabled = field || automaticCapture.checked;
+        const codes = enabled ? await read() : [];
         if (!camera.open || cameraStream !== stream || capture.disabled) return;
-        if (automaticCapture.checked && codes.some(code => previous.some(item => item.text === code.text))) {
+        const stable = codes.filter(code => previous.some(item => item.text === code.text));
+        if (field) {
+          const values = [...new Set(stable.map(code => valueFromCode(code.text, field)).filter(Boolean))];
+          if (values.length === 1) {
+            const receive = onCaptured;
+            camera.close();
+            void playScanSound();
+            receive(values[0]);
+            return;
+          }
+          if (stable.length) say(status, 'Aponte a câmera para um único código deste campo.');
+        } else if (automaticCapture.checked && stable.length) {
           detectedCodes = codes;
           capture.click();
           return;
@@ -939,22 +1037,24 @@ async function scanCamera(stream, status) {
         previous = codes;
         scanTimer = setTimeout(tick, 350);
       } catch {
-        if (camera.open && cameraStream === stream) say(status, 'Leitor automático indisponível. Use Capturar.');
+        if (camera.open && cameraStream === stream) say(status, unavailable);
       }
     };
     await tick();
   } catch {
-    if (camera.open && cameraStream === stream) say(status, 'Leitor automático indisponível. Use Capturar.');
+    if (camera.open && cameraStream === stream) say(status, unavailable);
   }
 }
 
 async function openCamera(type, receive) {
+  const field = type === 'tracking' || type === 'invoice_key';
   captureType = type;
   onCaptured = receive;
   $('.camera-scan', camera).hidden = type !== 'label';
-  if (type === 'label') prepareScanSound();
-  $('h2', camera).textContent = ({ label: 'Fotografar etiqueta', photo: 'Tirar foto', video: 'Gravar vídeo' })[type];
+  if (type === 'label' || field) prepareScanSound();
+  $('h2', camera).textContent = ({ label: 'Fotografar etiqueta', photo: 'Tirar foto', video: 'Gravar vídeo', tracking: 'Ler código de rastreio', invoice_key: 'Ler chave da NF-e' })[type];
   const status = $('.message', camera);
+  capture.hidden = field;
   capture.textContent = type === 'video' ? 'Começar gravação' : 'Capturar';
   capture.disabled = true;
   say(status, 'Abrindo a câmera…');
@@ -978,11 +1078,11 @@ async function openCamera(type, receive) {
     preview.srcObject = stream;
     await preview.play();
     capture.disabled = false;
-    say(status, '');
-    if (type === 'label') void scanCamera(stream, status);
+    say(status, field ? 'Enquadre o QR code ou o código de barras.' : '');
+    if (type === 'label' || field) void scanCamera(stream, status);
   } catch {
     stopCamera();
-    say(status, 'Câmera indisponível. Confira a permissão ou selecione um arquivo.', true);
+    say(status, field ? 'Câmera indisponível. Confira a permissão ou digite o código.' : 'Câmera indisponível. Confira a permissão ou selecione um arquivo.', true);
   }
 }
 capture.addEventListener('click', async () => {
@@ -1048,9 +1148,18 @@ capture.addEventListener('click', async () => {
 document.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
-  const { view, order, action, close, camera: kind } = button.dataset;
+  const { view, order, action, close, camera: kind, readCode } = button.dataset;
   if (close) $('#' + close).close();
   if (state.locked || deletingOrders) return;
+  if (readCode) {
+    const input = button.form.elements[readCode];
+    await openCamera(readCode, value => {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    });
+    return;
+  }
   if (kind) {
     if (kind === 'label') {
       const form = button.closest('form');
@@ -1073,6 +1182,12 @@ document.addEventListener('click', async event => {
 $('#viewer').addEventListener('close', () => $('.dialog-body', $('#viewer')).replaceChildren());
 $('#search').addEventListener('input', renderList);
 $('#filter').addEventListener('change', renderList);
+$('#order-tabs').addEventListener('click', event => {
+  const tab = event.target.closest('[data-order-tab]');
+  if (!tab || deletingOrders) return;
+  state.orderTab = tab.dataset.orderTab;
+  renderList();
+});
 $('#select-orders').addEventListener('change', event => {
   selectedOrders.clear();
   if (event.target.checked) for (const id of visibleOrderIds) selectedOrders.add(id);

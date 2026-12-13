@@ -51,6 +51,10 @@
         </section>
         <section class="orders" id="orders">
           <div class="section-title"><div><h2 id="order-title">Pedidos recentes</h2><p id="order-subtitle">Consulte os dados e os arquivos de cada pedido.</p></div><button class="button outline" data-action="new"><span data-icon="plus"></span>Novo pedido</button></div>
+          <div class="actions order-tabs" id="order-tabs" aria-label="Situação dos pedidos" hidden>
+            <button type="button" class="button outline" data-order-tab="ready" aria-pressed="true">Conferidos</button>
+            <button type="button" class="button outline" data-order-tab="pending" aria-pressed="false">Pendentes</button>
+          </div>
           <div class="table-card">
             <div class="toolbar">
               <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Buscar por pedido, nome, rastreio ou plataforma" aria-label="Buscar pedidos"></label>
@@ -97,12 +101,12 @@
     <form class="order-form">
       <div class="form-card scan-card">
         <span class="stat-icon amber" data-icon="scan"></span>
-        <div><h2>Etiqueta de envio</h2><p>Enquadre a etiqueta inteira. A foto será salva no servidor após a leitura.</p><div class="actions"><button class="button primary" type="button" data-camera="label"><span data-icon="camera"></span>Fotografar etiqueta</button><label class="button outline file-button"><span data-icon="upload"></span>Escolher imagem<input class="sr-only label-input" type="file" accept="image/*"></label></div><p class="scan-result message" role="status"></p></div>
+        <div><h2>Etiqueta de envio</h2><p>Enquadre a etiqueta inteira. A foto será enviada quando você salvar a conferência.</p><div class="actions"><button class="button primary" type="button" data-camera="label"><span data-icon="camera"></span>Fotografar etiqueta</button><label class="button outline file-button"><span data-icon="upload"></span>Escolher imagem<input class="sr-only label-input" type="file" accept="image/*"></label></div><p class="scan-result message" role="status"></p></div>
       </div>
       <div class="form-card label-photo" hidden>
         <button class="label-photo-button" type="button">
           <img alt="" loading="lazy">
-          <span><strong>Foto da etiqueta</strong><small>Salva no servidor · Abrir foto</small></span>
+          <span><strong>Foto da etiqueta</strong><small class="label-photo-caption"></small></span>
           <span data-icon="chevron"></span>
         </button>
         <button class="button outline danger remove-label" type="button">Excluir foto da etiqueta</button>
@@ -114,12 +118,15 @@
           <legend>Entrega</legend>
           <div class="form-grid">
             <div class="buyer-field">
-              <label>Destinatário<input name="buyer" maxlength="300" required placeholder="Nome completo"></label>
+              <label>Destinatário<input name="buyer" maxlength="300" placeholder="Nome completo"></label>
               <div class="buyer-review" hidden><p class="message" aria-live="polite"></p><button type="button" class="text-button" hidden>Usar nome lido</button></div>
             </div>
             <label>CEP do destinatário<input name="postal_code" maxlength="9" inputmode="numeric" placeholder="00000-000"></label>
             <label>Número do pedido<input name="order_ref" maxlength="90" placeholder="Número na etiqueta"></label>
-            <label>Código de rastreio<input name="tracking" maxlength="300" placeholder="Código da transportadora"></label>
+            <div class="code-field">
+              <label>Código de rastreio<input name="tracking" maxlength="300" placeholder="Código da transportadora"></label>
+              <button type="button" class="button outline" data-read-code="tracking" aria-label="Ler código de rastreio"><span data-icon="scan"></span>Ler código</button>
+            </div>
           </div>
         </fieldset>
         <fieldset class="label-group platform-options">
@@ -134,10 +141,14 @@
         <fieldset class="label-group">
           <legend>Nota fiscal</legend>
           <div class="form-grid">
-            <label class="wide">Chave de acesso da NF-e<input class="key-field" name="invoice_key" maxlength="44" inputmode="numeric" pattern="[0-9]{44}" title="44 dígitos" placeholder="44 dígitos"></label>
+            <div class="wide code-field">
+              <label>Chave de acesso da NF-e<input class="key-field" name="invoice_key" maxlength="44" inputmode="numeric" pattern="[0-9]{44}" title="44 dígitos" placeholder="44 dígitos"></label>
+              <button type="button" class="button outline" data-read-code="invoice_key" aria-label="Ler chave da NF-e"><span data-icon="scan"></span>Ler chave</button>
+            </div>
           </div>
         </fieldset>
       </div>
+      <p class="message order-completeness" role="status"></p>
       <div class="form-card form-retention"><span class="stat-icon teal" data-icon="clock"></span><label><strong>Apagar automaticamente após 60 dias</strong><small>O servidor apaga o registro e todos os arquivos 60 dias após o cadastro.</small></label><input type="checkbox" name="autoDelete" class="switch" checked aria-label="Apagar automaticamente após 60 dias"></div>
       <div class="form-footer"><span class="message" role="status"></span><button class="button primary" type="submit"><span data-icon="check"></span>Salvar pedido</button></div>
     </form>

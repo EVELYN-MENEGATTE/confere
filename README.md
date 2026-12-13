@@ -4,11 +4,11 @@ Conferência de pedidos em português. O painel web guarda a foto da etiqueta e 
 
 ## Cadastro em lote
 
-1. Fotografe a etiqueta ou escolha a imagem no navegador. A foto é salva no servidor ao terminar a leitura, já no rascunho. Se fotografar novamente, a nova foto substitui a anterior. Você pode seguir sem foto e preencher os dados na conferência.
+1. Fotografe a etiqueta ou escolha a imagem no navegador. A foto é enviada quando você salva a conferência. Se fotografar novamente, a nova foto substitui a imagem em revisão. Você pode seguir sem foto e preencher os dados na conferência.
 2. Tire fotos, grave vídeos ou envie os arquivos do produto. O envio para o servidor pode começar enquanto a etiqueta é lida. Remova os arquivos enviados por engano antes de prosseguir.
 3. Toque em **Conferir pedido**, revise os campos destacados e escolha **Salvar e próxima** ou **Salvar e encerrar**. Quando a etiqueta anterior foi fotografada dentro do app, **Salvar e próxima** abre a câmera.
 
-O pedido aparece na lista somente depois de salvo. Rascunhos abandonados e seus anexos expiram após 24 horas sem envio ou atualização. No navegador, a mesma aba pode recuperar o rascunho após recarregar a página.
+O pedido aparece na lista depois de salvo. Se houver campos em branco, ele aparece em **Pendentes**. O Confere tenta uma segunda leitura sem bloquear a conferência. Rascunhos abandonados e seus anexos expiram após 24 horas sem envio ou atualização. A mesma aba pode recuperar o rascunho após recarregar a página. A foto da etiqueta que ainda estava em revisão precisa ser selecionada novamente.
 
 ## Testar o painel
 
@@ -79,4 +79,4 @@ O IPA assinado sai em `ios/Build/IPA`. Instale no dispositivo registrado pelo Xc
 - O app usa memória para as fotos. Usa arquivos temporários durante o envio e a reprodução de vídeos e os remove ao terminar. Uma nova abertura do app limpa temporários remanescentes de uma interrupção. O servidor remove o arquivo recebido após concluir ou falhar a compressão, e só mantém o anexo final.
 - Você pode anexar quantas fotos e vídeos precisar, conforme o espaço do servidor. O tamanho máximo por envio é 40 MB para foto, 2 GB para vídeo e 30 MB para foto usada na leitura da etiqueta. Cada arquivo é processado individualmente.
 - A opção **Apagar após 60 dias** já vem marcada nos novos pedidos web. Você pode desligá-la na conferência ou editar a configuração de um pedido salvo antes da expiração. O prazo começa no cadastro. Ao expirar, o pedido deixa de aparecer imediatamente. O servidor apaga o registro e os arquivos ao iniciar e na checagem periódica a cada minuto. Cópias de segurança externas têm a retenção definida pelo administrador do servidor.
-- O OCR e a leitura de QR code acontecem no servidor. A etapa funciona melhor com uma foto nítida da etiqueta inteira, sem reflexos. Abra a foto salva para conferir qualquer informação ausente. A transcrição integral é usada em memória para localizar os campos durante a leitura web.
+- A leitura funciona melhor com uma foto nítida da etiqueta inteira, sem reflexos. Na versão Cloudflare, o navegador lê o QR code, o código de barras e o texto. Na versão Docker, a leitura do texto é feita pela API do servidor. A transcrição integral é usada em memória para localizar os campos durante a leitura web.

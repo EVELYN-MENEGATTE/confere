@@ -396,7 +396,6 @@ const server = http.createServer(async (req, res) => {
         if (scanning.has(id)) throw new RequestError(409, 'Aguarde a leitura da etiqueta.');
         if (uploads.get(id)) throw new RequestError(409, 'Aguarde o envio das mídias.');
         const { buyer, address, invoice, tracking, qr, ocr } = fields({ ...row, ...input });
-        if (!buyer) throw new RequestError(400, 'Informe o nome do comprador.');
         const now = Date.now();
         transaction(() => {
           const { value } = nextNumber.get('number');
@@ -603,7 +602,6 @@ const server = http.createServer(async (req, res) => {
       const current = lookup(id);
       if (!current || current.number < 0) throw new RequestError(404, 'Pedido não encontrado.');
       const { buyer, address, invoice, tracking, qr, ocr } = fields({ ...current, ...input });
-      if (!buyer) throw new RequestError(400, 'Informe o nome do comprador.');
       const expires = typeof input.autoDelete === 'boolean' ? (input.autoDelete ? current.created_at + RETENTION : null) : current.expires_at;
       if (expires !== null && expires <= Date.now()) {
         db.prepare('UPDATE orders SET expires_at=? WHERE id=?').run(expires, id);
