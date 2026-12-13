@@ -388,8 +388,8 @@ async function readLabel(form, file, order, codes) {
       const field = form.elements[key];
       const original = before[key] || '';
       const unchanged = field.value === original && (!original.trim() || original === previousScan[key]);
-      if (data[key] && (onlyEmpty ? !field.value.trim() : unchanged)) {
-        field.value = data[key];
+      if (onlyEmpty ? data[key] && !field.value.trim() : unchanged) {
+        field.value = data[key] || '';
         filled[key] = field.value;
       }
       if (key !== 'platform') field.classList.toggle('needs-review', !field.value.trim());
