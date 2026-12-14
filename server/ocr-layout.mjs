@@ -79,12 +79,15 @@ export function readWords(tsv) {
 
 export function amazonRecipientBlock(page) {
   const lines = page.lines || [];
-  const header = lines.find(line => isAmazonRecipientHeader(line.text));
   const order = lines.find(line => isAmazonOrderLine(line.text));
-  if (!header && !order) return null;
-  const anchor = order || header;
-  const top = header ? header.top + header.height / 2 : order.top - page.height * .17;
-  const bottom = order?.top ?? header.top + page.height * .16;
+  const routing = lines.find(line => /^r\s+\d{5}[- ]?\d{3}$/i.test(line.text));
+  const bottomLine = order || routing;
+  const header = lines.find(line => isAmazonRecipientHeader(line.text) &&
+    (!bottomLine || (line.top < bottomLine.top && bottomLine.top - line.top < page.height * .26)));
+  const anchor = order || header || routing;
+  if (!anchor) return null;
+  const top = header ? header.top + header.height / 2 : anchor.top - page.height * .22;
+  const bottom = order?.top ?? routing?.bottom ?? header.top + page.height * .19;
   const columnEnd = anchor.left + page.width * .337;
   const recipient = lines.filter(line => Math.abs(line.left - anchor.left) < page.width * .065)
     .flatMap(line => {
@@ -116,8 +119,8 @@ function amazonDelivery(page, result) {
     result.address = address.slice(0, city < 0 ? 3 : city + 1).map(line => line.text).join('\n');
   }
   const nameArea = street < 0 ? recipient.slice(0, 1) : recipient.slice(0, street);
-  const name = nameArea.find(line => looksLikeBuyerName(line.text) && /\s/.test(line.text));
-  if (name) result.buyer = name.text;
+  const name = nameArea.findLast(line => looksLikeBuyerName(line.text) && /\s/.test(line.text));
+  result.buyer = name?.text || '';
 }
 
 export function evaluate(page, { qr: qrValues, barcodes }) {

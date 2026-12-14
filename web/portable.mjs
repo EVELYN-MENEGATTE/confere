@@ -1,6 +1,6 @@
 import { imageCanvas } from './photo.mjs';
 import { evaluate, readWords, amazonNameCrop, shopeeNameCrop } from './ocr-layout.mjs';
-import { buyerFromCloseup, extractLabel, looksLikeBuyerName } from './label.mjs';
+import { buyerFromCloseup, carrierTrackingFromBarcodes, extractLabel, looksLikeBuyerName } from './label.mjs';
 
 const scripts = new Map();
 function loadScript(path) {
@@ -31,15 +31,16 @@ function loadOCR() {
 }
 
 let barcodeReady;
-async function readBarcodes(canvas, maxNumberOfSymbols = 12) {
+async function readBarcodes(canvas, maxNumberOfSymbols = 12, linearOnly = false) {
   barcodeReady ??= loadScript('zxing.js').then(() => ZXingWASM.prepareZXingModule({
     overrides: { locateFile: () => '/assets/zxing_reader.wasm' }, fireImmediately: true,
   })).catch(error => { barcodeReady = null; throw error; });
   await barcodeReady;
   const image = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
   return ZXingWASM.readBarcodes(image, {
-    formats: ['QRCode', 'Code128', 'Code39', 'DataMatrix', 'ITF', 'EAN-13', 'EAN-8', 'UPC-A'], maxNumberOfSymbols,
-    tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true,
+    formats: linearOnly ? ['Code128', 'Code39', 'ITF'] : ['QRCode', 'Code128', 'Code39', 'DataMatrix', 'ITF', 'EAN-13', 'EAN-8', 'UPC-A'], maxNumberOfSymbols,
+    ...(linearOnly ? { tryDownscale: false, minLineCount: 1 } : { tryDownscale: true }),
+    tryHarder: true, tryRotate: true, tryInvert: true,
   });
 }
 
@@ -52,11 +53,15 @@ export async function readCameraCodes(video, canvas) {
   return (await readBarcodes(canvas, 6)).filter(code => code.text).map(({ text, format }) => ({ text, format }));
 }
 
-async function symbols(canvas) {
+async function symbols(canvas, liveCodes) {
   try {
     const codes = await readBarcodes(canvas);
     const text = (group) => [...new Set(group.map(item => item.text))];
     const qr = codes.filter(item => item.format === 'QRCode');
+    const linear = [...codes, ...liveCodes].filter(item => ['Code128', 'Code39', 'ITF'].includes(item.format));
+    if (!carrierTrackingFromBarcodes(text(linear))) {
+      linear.push(...await readBarcodes(canvas, 8, true).catch(() => []));
+    }
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#fff';
     for (const item of codes.filter(code => ['QRCode', 'DataMatrix'].includes(code.format))) {
@@ -69,7 +74,10 @@ async function symbols(canvas) {
       ctx.fillRect(left - pad, top - pad, right - left + 2 * pad, bottom - top + 2 * pad);
     }
     return {
-      qr: text(qr), barcodes: text(codes.filter(item => item.format !== 'QRCode')),
+      qr: text([...qr, ...liveCodes.filter(item => item.format === 'QRCode')]),
+      barcodes: text([...codes.filter(item => item.format !== 'QRCode'), ...linear]),
+      tracking: carrierTrackingFromBarcodes(text(linear)),
+      linearTracking: [...new Set(text(linear).filter(value => /^(?=.*\d)[0-9A-Z-]{8,32}$/i.test(value)))],
       angle: qr.length && qr.every(item => item.orientation === qr[0].orientation) ? -qr[0].orientation : 0,
     };
   } catch {
@@ -251,37 +259,58 @@ async function getName(worker, winner, scanned) {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, patch.width, patch.height);
   ctx.drawImage(canvas, left, top, width, height, 14, 14, width * 2, height * 2);
-  await worker.setParameters({ tessedit_pageseg_mode: '7' });
-  const { data } = await worker.recognize(patch);
-  let name = data.text.replace(/\s+(?:BR|BRASIL|BRAZIL)\s*$/i, '').trim();
-  if (result.platform === 'Amazon') name = removeSenderCity(name, page);
-  if (data.confidence >= 74 && /\s/.test(name) && looksLikeBuyerName(name)) {
+  const amazon = result.platform === 'Amazon';
+  for (const mode of amazon ? ['7', '6'] : ['7']) {
+    if (mode === '6') {
+      ctx.filter = 'grayscale(1) contrast(1.55)';
+      ctx.drawImage(canvas, left, top, width, height, 14, 14, width * 2, height * 2);
+    }
+    await worker.setParameters({ tessedit_pageseg_mode: mode });
+    const { data } = await worker.recognize(patch);
+    let name = data.text.replace(/\s+(?:BR|BRASIL|BRAZIL)\s*$/i, '').trim();
+    if (amazon) name = removeSenderCity(name, page);
+    if (data.confidence < 74 || !/\s/.test(name) || !looksLikeBuyerName(name)) continue;
     const old = result.buyer;
     const lastIndex = name.split(/\s+/).length - 1;
     const oldWord = old.split(/\s+/)[lastIndex]?.toLowerCase() || '';
     const newWord = name.split(/\s+/).at(-1).toLowerCase();
     const clipped = oldWord.length > newWord.length && (oldWord.startsWith(newWord) || oldWord.length - newWord.length >= 2);
-    if ((result.platform === 'Amazon' && !clipped) || (!old || (name.length >= old.length - 2 && name.length <= old.length + 7))) {
+    if (amazon ? !clipped : !old || (name.length >= old.length - 2 && name.length <= old.length + 7)) {
       scanned.buyer = name;
       scanned.review.buyerUnclear = false;
+      return true;
     }
   }
 }
 
+const labelPhotos = new WeakMap();
+async function prepareLabelPhoto(blob, liveCodes, max) {
+  const canvas = paper(await imageCanvas(blob, max));
+  return { canvas, codes: await symbols(canvas, liveCodes) };
+}
+
+function labelPhoto(blob, liveCodes) {
+  if (!labelPhotos.has(blob)) labelPhotos.set(blob, prepareLabelPhoto(blob, liveCodes, 2600));
+  return labelPhotos.get(blob);
+}
+
+const barcodeTracking = codes => codes.tracking || (codes.linearTracking?.length === 1 ? codes.linearTracking[0] : '');
+
+export async function readLabelBarcode(blob, liveCodes = []) {
+  const { codes } = await labelPhoto(blob, liveCodes);
+  const tracking = barcodeTracking(codes);
+  return tracking ? { tracking, platform: extractLabel('', tracking).platform } : {};
+}
+
 async function recognize(blob, liveCodes, { detailed, stillReviewing = () => true }) {
   if (detailed && !stillReviewing()) return {};
-  const canvas = paper(await imageCanvas(blob, detailed ? 3200 : 2600));
-  const [worker, codes] = await Promise.all([loadOCR().catch(() => null), symbols(canvas)]);
-  for (const { text, format } of liveCodes) {
-    const values = format === 'QRCode' ? codes.qr : codes.barcodes;
-    if (!values.includes(text)) values.push(text);
-  }
-  const liveTracking = [...new Set(liveCodes.flatMap(({ text, format }) => {
-    if (format === 'QRCode') return extractLabel('', text).tracking || [];
-    return /^(Code128|Code39|ITF)$/.test(format) && /^(?=.*\d)[0-9A-Z-]{8,32}$/i.test(text) ? [text] : [];
-  }))];
-  const applyLiveTracking = result => liveTracking.length === 1 && !result.tracking ? { ...result, tracking: liveTracking[0] } : result;
-  if (!worker) return applyLiveTracking(evaluate(readWords(''), codes).result);
+  const [worker, { canvas, codes }] = await Promise.all([
+    loadOCR().catch(() => null),
+    detailed ? prepareLabelPhoto(blob, liveCodes, 3200) : labelPhoto(blob, liveCodes),
+  ]);
+  const tracking = barcodeTracking(codes);
+  const prioritizeBarcode = result => tracking ? { ...result, tracking } : result;
+  if (!worker) return prioritizeBarcode(evaluate(readWords(''), codes).result);
   const read = async (source, mode) => {
     if (detailed && !stillReviewing()) throw new Error('Leitura cancelada.');
     await worker.setParameters({ tessedit_pageseg_mode: mode });
@@ -325,13 +354,13 @@ async function recognize(blob, liveCodes, { detailed, stillReviewing = () => tru
         (!item.result.platform || item.result.platform === result.platform))?.result[field] || '';
     }
     for (const candidate of candidates) {
-      await getName(worker, candidate, scanned).catch(() => {});
-      if (scanned.buyer && !scanned.review.buyerUnclear) break;
+      const refined = await getName(worker, candidate, scanned).catch(() => false);
+      if (refined || (scanned.platform !== 'Amazon' && scanned.buyer && !scanned.review.buyerUnclear)) break;
     }
     if (scanned.platform && !scanned.invoice_key) scanned.invoice_key = await readInvoice(worker, winner, codes).catch(() => '');
-    return applyLiveTracking(scanned);
+    return prioritizeBarcode(scanned);
   } catch {
-    return applyLiveTracking(evaluate(readWords(''), codes).result);
+    return prioritizeBarcode(evaluate(readWords(''), codes).result);
   }
 }
 

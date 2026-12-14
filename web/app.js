@@ -382,8 +382,9 @@ async function readLabel(form, file, order, codes) {
   const filled = {};
   say(status, 'Lendo a etiqueta…');
 
-  function applyReading(data, onlyEmpty = false) {
+  function applyReading(data, onlyEmpty = false, partial = false) {
     for (const key of labelFields) {
+      if (partial && !data[key]) continue;
       const field = form.elements[key];
       const original = before[key] || '';
       const unchanged = field.value === original && (!original.trim() || original === previousScan[key]);
@@ -403,6 +404,11 @@ async function readLabel(form, file, order, codes) {
     if (state.browserProcessing) {
       const portable = await import('/assets/portable.mjs');
       scan = (detailed = false) => portable.scanLabel(file, codes, { detailed, stillReviewing });
+      void portable.readLabelBarcode(file, codes).then(data => {
+        if (!stillReviewing() || !data.tracking) return;
+        applyReading(data, false, true);
+        say(status, 'Código de barras lido. Conferindo os demais campos…');
+      }).catch(() => {});
     } else {
       const image = file.size > 15_000_000 ? await preparePhoto(file, { label: true, stamp: false }) : file;
       scan = () => api('/scan', { method: 'POST', body: image });
@@ -664,6 +670,9 @@ function beginBatch(count = 0, recovered = null, labelCamera = false) {
 
   async function start(file, fromCamera = false, step = 2, codes) {
     if (busy || scanning) return;
+    if (file && state.browserProcessing) {
+      void import('/assets/portable.mjs').then(portable => portable.readLabelBarcode(file, codes)).catch(() => {});
+    }
     busy = true;
     state.pending += 1;
     render();

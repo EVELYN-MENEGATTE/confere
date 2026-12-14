@@ -23,7 +23,8 @@ const amazonRecipient = /^(?:entrega\s+no\s+ponto\b|amzl\b)/;
 const postalTracking = /\b[A-Z]{2}[ \t-]*(?:\d[ \t-]*){9}[A-Z]{2}\b/i;
 
 export function isAmazonRecipientHeader(text) {
-  return amazonRecipient.test(fold(text));
+  const key = fold(text);
+  return amazonRecipient.test(key) || /\b(?:amz[l1]|ship to)\b/.test(key);
 }
 
 export function isAmazonOrderLine(text) {
@@ -252,6 +253,16 @@ function printedCode(lines) {
   return '';
 }
 
+export function carrierTrackingFromBarcodes(barcodes) {
+  const candidates = [...new Set(barcodes.map(code => code.trim().toUpperCase()).filter(code => {
+    const carrier = code.match(amazonTracking)?.[0] || code.match(shopeeTracking)?.[0] || code.match(postalTracking)?.[0];
+    return carrier === code;
+  }))];
+  const amazon = candidates.filter(code => amazonTracking.test(code));
+  if (amazon.length === 1) return trackingCode(amazon[0]);
+  return candidates.length === 1 ? trackingCode(candidates[0]) : '';
+}
+
 export function extractLabel(text, qr, { qrValues = [], barcodes = [] } = {}) {
   let section = '';
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
@@ -261,8 +272,7 @@ export function extractLabel(text, qr, { qrValues = [], barcodes = [] } = {}) {
   });
   const { buyer, address } = recipientFields(lines);
   const postal = text.match(postalTracking)?.[0];
-  const safeBarcode = barcodes.find(code => postalTracking.test(code) || shopeeTracking.test(code) || amazonTracking.test(code));
-  const tracking = trackingCode(safeBarcode) || trackingCode(text.match(amazonTracking)?.[0]) || trackingCode(postal) || trackingCode(text.match(shopeeTracking)?.[0]) || printedCode(lines) || trackingCode(qr);
+  const tracking = carrierTrackingFromBarcodes(barcodes) || trackingCode(text.match(amazonTracking)?.[0]) || trackingCode(postal) || trackingCode(text.match(shopeeTracking)?.[0]) || printedCode(lines) || trackingCode(qr);
 
   let invoice = '';
   for (const [index, line] of lines.entries()) {

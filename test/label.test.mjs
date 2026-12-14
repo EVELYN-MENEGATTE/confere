@@ -69,3 +69,12 @@ test('lê o bloco de entrega do Mercado Livre e ignora o CEP de origem', () => {
   const withoutPrintedCode = text.replace('413999 35615', '');
   assert.equal(extractLabel(withoutPrintedCode, '', { qrValues: ['{"id":"41399935615"}'] }).tracking, '41399935615');
 });
+
+test('dá prioridade ao código de barras da Amazon quando o número impresso diverge', () => {
+  const result = extractLabel('AMZL\nTBR492013579', '', {
+    barcodes: ['33261212345678000190550010000014511620605990', 'TBR987654321'],
+    qrValues: ['ROTA-TESTE'],
+  });
+  assert.equal(result.platform, 'Amazon');
+  assert.equal(result.tracking, 'TBR987654321');
+});
