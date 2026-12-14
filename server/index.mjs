@@ -9,7 +9,7 @@ import { Transform } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compressPhoto, compressVideo, scanLabel } from './media.mjs';
+import { compressPhoto, compressVideo, scanBuyerName, scanLabel } from './media.mjs';
 import { createAuth, sessionCookie } from './auth.mjs';
 import { createAssetStore, mediaExtension, mediaMime } from './storage.mjs';
 
@@ -427,6 +427,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/api/scan' && req.method === 'POST') {
       const result = await withUpload(req, 30_000_000, async (input, folder) => {
         try {
+          if (url.searchParams.get('field') === 'buyer') return { buyer: await scanBuyerName(input) };
           return await scanLabel(input, join(folder, 'label'));
         } catch {
           throw new RequestError(422, 'Não foi possível ler a imagem. Tente outra foto da etiqueta.');

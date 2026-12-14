@@ -277,8 +277,42 @@ function releaseLabelPreview(form) {
 }
 
 function updateCompleteness(form) {
+  $('.buyer-closeup', form).hidden = Boolean(form.elements.buyer.value.trim());
   const status = $('.order-completeness', form);
   say(status, needsConfirmation(payload(form)) ? 'Com campos em branco, este pedido ficará em Pendentes.' : '');
+}
+
+async function readBuyerCloseup(form, file) {
+  const area = $('.buyer-closeup', form);
+  const status = $('.message', area);
+  const button = $('button', area);
+  const input = form.elements.buyer;
+  const before = input.value;
+  button.disabled = true;
+  say(status, 'Lendo o nome…');
+  try {
+    const buyer = state.browserProcessing
+      ? await (await import('/assets/portable.mjs')).scanBuyerName(file)
+      : (await api('/scan?field=buyer', { method: 'POST', body: file })).buyer;
+    if (!form.isConnected || form.dataset.saving) return;
+    if (!buyer) {
+      say(status, 'Nome não identificado. Fotografe de novo ou digite o nome.', true);
+      return;
+    }
+    if (input.value === before) {
+      input.value = buyer;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      say(status, '');
+    } else if (input.value !== buyer) {
+      const review = $('.buyer-review', form);
+      $('button', review).dataset.buyer = buyer;
+      $('button', review).hidden = false;
+      say($('.message', review), 'Nome lido na foto de perto: ' + buyer);
+      review.hidden = false;
+    }
+  } catch {
+    if (form.isConnected) say(status, 'Não foi possível ler a foto. Fotografe de novo ou digite o nome.', true);
+  } finally { button.disabled = false; }
 }
 
 function showLabelPhoto(form, order) {
@@ -1052,7 +1086,7 @@ async function openCamera(type, receive) {
   onCaptured = receive;
   $('.camera-scan', camera).hidden = type !== 'label';
   if (type === 'label' || field) prepareScanSound();
-  $('h2', camera).textContent = ({ label: 'Fotografar etiqueta', photo: 'Tirar foto', video: 'Gravar vídeo', tracking: 'Ler código de rastreio', invoice_key: 'Ler chave da NF-e' })[type];
+  $('h2', camera).textContent = ({ label: 'Fotografar etiqueta', buyer: 'Fotografar só o nome', photo: 'Tirar foto', video: 'Gravar vídeo', tracking: 'Ler código de rastreio', invoice_key: 'Ler chave da NF-e' })[type];
   const status = $('.message', camera);
   capture.hidden = field;
   capture.textContent = type === 'video' ? 'Começar gravação' : 'Capturar';
@@ -1078,11 +1112,11 @@ async function openCamera(type, receive) {
     preview.srcObject = stream;
     await preview.play();
     capture.disabled = false;
-    say(status, field ? 'Enquadre o QR code ou o código de barras.' : '');
+    say(status, field ? 'Enquadre o QR code ou o código de barras.' : type === 'buyer' ? 'Aproxime a câmera e enquadre somente o nome do destinatário.' : '');
     if (type === 'label' || field) void scanCamera(stream, status);
   } catch {
     stopCamera();
-    say(status, field ? 'Câmera indisponível. Confira a permissão ou digite o código.' : 'Câmera indisponível. Confira a permissão ou selecione um arquivo.', true);
+    say(status, field ? 'Câmera indisponível. Confira a permissão ou digite o código.' : type === 'buyer' ? 'Câmera indisponível. Confira a permissão ou digite o nome.' : 'Câmera indisponível. Confira a permissão ou selecione um arquivo.', true);
   }
 }
 capture.addEventListener('click', async () => {
@@ -1138,7 +1172,8 @@ capture.addEventListener('click', async () => {
     if (!file) throw new Error();
     if (!camera.open || cameraStream !== stream) return;
     camera.close();
-    receive(new File([file], captureType === 'label' ? 'Etiqueta.jpg' : 'Foto do produto.jpg', { type: file.type || 'image/jpeg' }), codes);
+    const filename = ({ label: 'Etiqueta.jpg', buyer: 'Nome do destinatário.jpg' })[captureType] || 'Foto do produto.jpg';
+    receive(new File([file], filename, { type: file.type || 'image/jpeg' }), codes);
   } catch {
     capture.disabled = false;
     say(status, 'Não foi possível capturar. Tente novamente.', true);
@@ -1161,7 +1196,10 @@ document.addEventListener('click', async event => {
     return;
   }
   if (kind) {
-    if (kind === 'label') {
+    if (kind === 'buyer') {
+      const form = button.form;
+      openCamera(kind, file => readBuyerCloseup(form, file));
+    } else if (kind === 'label') {
       const form = button.closest('form');
       if (!form.dataset.scanning) openCamera(kind, (file, codes) => form.captureLabel(file, true, codes));
     } else openCamera(kind, file => button.closest('.attachments').enqueue(file, kind));

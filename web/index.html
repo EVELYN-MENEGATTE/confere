@@ -119,6 +119,10 @@
           <div class="form-grid">
             <div class="buyer-field">
               <label>Destinatário<input name="buyer" maxlength="300" placeholder="Nome completo"></label>
+              <div class="buyer-closeup" hidden>
+                <button type="button" class="button outline" data-camera="buyer"><span data-icon="camera"></span>Fotografar só o nome</button>
+                <p class="message" role="status"></p>
+              </div>
               <div class="buyer-review" hidden><p class="message" aria-live="polite"></p><button type="button" class="text-button" hidden>Usar nome lido</button></div>
             </div>
             <label>CEP do destinatário<input name="postal_code" maxlength="9" inputmode="numeric" placeholder="00000-000"></label>

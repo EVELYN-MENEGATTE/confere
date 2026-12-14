@@ -1,5 +1,5 @@
 import { evaluate, readWords, amazonNameCrop, shopeeNameCrop } from './ocr-layout.mjs';
-import { extractLabel, looksLikeBuyerName } from './label.mjs';
+import { buyerFromCloseup, extractLabel, looksLikeBuyerName } from './label.mjs';
 
 const scripts = new Map();
 function loadScript(path) {
@@ -363,10 +363,27 @@ async function recognize(blob, liveCodes, { detailed, stillReviewing = () => tru
 }
 
 let scanQueue = Promise.resolve();
-export function scanLabel(file, liveCodes = [], options = {}) {
-  const next = scanQueue.then(() => recognize(file, liveCodes, options));
+function queueScan(read) {
+  const next = scanQueue.then(read);
   scanQueue = next.catch(() => {});
   return next;
+}
+
+export function scanLabel(file, liveCodes = [], options = {}) {
+  return queueScan(() => recognize(file, liveCodes, options));
+}
+
+export function scanBuyerName(file) {
+  return queueScan(async () => {
+    const [worker, canvas] = await Promise.all([loadOCR(), imageCanvas(file, 2000)]);
+    for (const mode of ['7', '6']) {
+      await worker.setParameters({ tessedit_pageseg_mode: mode });
+      const { data } = await worker.recognize(canvas);
+      const buyer = buyerFromCloseup(data.text);
+      if (buyer && data.confidence >= 65) return buyer;
+    }
+    return '';
+  });
 }
 
 export async function prepareVideo(file) {

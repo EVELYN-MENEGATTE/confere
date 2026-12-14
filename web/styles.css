@@ -235,6 +235,9 @@ dialog::backdrop { background: #131525ab; }
 
 
 .buyer-field { min-width: 0; }
+.buyer-closeup { margin-top: 8px; }
+.buyer-closeup .button { min-height: 44px; }
+.buyer-closeup .message:empty { display: none; }
 .buyer-review { margin-top: 6px; }
 .buyer-review .message { color: #754c1c; font-size: 12px; }
 .buyer-review .text-button { font-size: 12px; }

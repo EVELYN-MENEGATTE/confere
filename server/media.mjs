@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { transcribe } from './ocr.mjs';
+import { buyerFromCloseup } from './label.mjs';
 
 const run = promisify(runFile);
 const qrReader = fileURLToPath(new URL('./read-qr.py', import.meta.url));
@@ -64,6 +65,16 @@ export async function scanLabel(input, temp) {
   const codes = await run('python3', [qrReader, paper, masked], { timeout: 25_000 }).catch(() => null);
   const symbols = codes ? JSON.parse(codes.stdout) : { qr: [], barcodes: [] };
   return transcribe(codes ? masked : paper, temp, symbols);
+}
+
+export async function scanBuyerName(input) {
+  const tessdata = fileURLToPath(new URL('./tessdata', import.meta.url));
+  for (const mode of ['7', '6']) {
+    const { stdout } = await run('tesseract', [input, 'stdout', '--tessdata-dir', tessdata, '-l', 'por', '--psm', mode], { timeout: 12_000 });
+    const buyer = buyerFromCloseup(stdout);
+    if (buyer) return buyer;
+  }
+  return '';
 }
 
 export async function compressPhoto(input, output) {

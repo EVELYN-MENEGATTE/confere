@@ -102,6 +102,13 @@ export function looksLikeBuyerName(text) {
     !/\b(?:shopee|destinatario|remetente|centro de distribuicao|expedidor)\b/.test(key);
 }
 
+export function buyerFromCloseup(text) {
+  const names = [...new Set(text.split(/\r?\n/).map(line => line.trim()
+    .replace(/^(?:destinat[aá]rio|compradora?)(?=\s|[:–-]|$)\s*[:–-]?\s*/i, '')
+    .replace(/\s+/g, ' ')).filter(looksLikeBuyerName))];
+  return names.length === 1 ? names[0] : '';
+}
+
 function recipientFields(lines) {
   let destinations = lines.filter(line => line.section === 'recipient');
   if (!destinations.length) destinations = lines.filter(line => line.section !== 'sender');
