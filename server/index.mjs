@@ -302,6 +302,8 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/assets/photo.mjs', ['photo.mjs', 'text/javascript; charset=utf-8']],
+  ['/assets/vendor/exifr-7.1.3.mjs', ['vendor/exifr-7.1.3.mjs', 'text/javascript; charset=utf-8']],
   ['/caixas.jpg', ['caixas.jpg', 'image/jpeg']],
   ['/smoke-alarm-beep.mp3', ['smoke-alarm-beep.mp3', 'audio/mpeg']],
   ['/icon.svg', ['icon.svg', 'image/svg+xml']],

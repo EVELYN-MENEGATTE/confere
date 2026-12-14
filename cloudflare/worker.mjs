@@ -13,6 +13,8 @@ const projectFiles = new Map([
   ['/manifest.webmanifest', ['web/manifest.webmanifest', 'application/manifest+json']],
   ['/smoke-alarm-beep.mp3', ['web/smoke-alarm-beep.mp3', 'audio/mpeg']],
   ['/assets/portable.mjs', ['web/portable.mjs', 'text/javascript; charset=utf-8']],
+  ['/assets/photo.mjs', ['web/photo.mjs', 'text/javascript; charset=utf-8']],
+  ['/assets/vendor/exifr-7.1.3.mjs', ['web/vendor/exifr-7.1.3.mjs', 'text/javascript; charset=utf-8']],
   ['/assets/label.mjs', ['server/label.mjs', 'text/javascript; charset=utf-8']],
   ['/assets/ocr-layout.mjs', ['server/ocr-layout.mjs', 'text/javascript; charset=utf-8']],
   ['/assets/por.traineddata', ['server/tessdata/por.traineddata', 'application/octet-stream']],

@@ -1,3 +1,5 @@
+import { preparePhoto } from '/assets/photo.mjs';
+
 const strokes = {
   box: '<path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
@@ -42,6 +44,7 @@ const orderNumber = (order) => '#' + String(order.number).padStart(4, '0');
 const sizeLabel = (size) => size >= 1_000_000 ? `${(size / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${brNum.format(Math.ceil(size / 1000))} KB`;
 const labelFields = ['buyer', 'tracking', 'invoice_key', 'order_ref', 'postal_code', 'platform'];
 const needsConfirmation = order => labelFields.some(key => !order[key]?.trim());
+const capturedPhotos = new WeakSet();
 const attachmentCount = (order) => order.media.length + Number(Boolean(order.label_photo));
 const state = { view: 'overview', orderTab: 'ready', records: [], demo: false, passwordLogin: true, browserProcessing: false, locked: true, pending: 0 };
 const sections = ['overview', 'orders', 'new', 'detail'];
@@ -232,44 +235,6 @@ function payload(form) {
   return data;
 }
 
-async function preparePhoto(blob, label = false) {
-  if (state.browserProcessing) {
-    const { imageCanvas } = await import('/assets/portable.mjs');
-    try {
-      const canvas = await imageCanvas(blob, label ? 3200 : Infinity);
-      let output;
-      for (const quality of label ? [.91, .83, .72] : [.87, .77, .64, .52, .42]) {
-        output = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
-        if (output && output.size <= 1_000_000) return output;
-      }
-      if (output) return output;
-    } catch { /* The browser may not be able to decode a selected file. */ }
-    throw new Error('Não foi possível preparar a foto. Tente uma imagem em JPEG.');
-  }
-  if (!globalThis.createImageBitmap) return blob;
-  let image;
-  try {
-    image = await createImageBitmap(blob);
-    const canvas = document.createElement('canvas');
-    const scale = label ? Math.min(1, 3200 / Math.max(image.width, image.height)) : 1;
-    canvas.width = Math.round(image.width * scale);
-    canvas.height = Math.round(image.height * scale);
-    const context = canvas.getContext('2d', { alpha: false });
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    let output;
-    for (const quality of label ? [0.91] : [0.87, 0.77, 0.64, 0.52]) {
-      output = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
-      if (output && output.size <= 1_000_000) break;
-    }
-    return output && (output.size < blob.size || !blob.type.startsWith('image/')) ? output : blob;
-  } catch {
-    return blob;
-  } finally {
-    image?.close();
-  }
-}
 function releaseLabelPreview(form) {
   if (form.previewUrl) URL.revokeObjectURL(form.previewUrl);
   form.previewUrl = null;
@@ -351,7 +316,7 @@ function showLabelPhoto(form, order) {
 async function saveLabelPhoto(form, order) {
   const file = form.pendingLabel;
   if (!file) return;
-  const image = state.browserProcessing || file.size > 15_000_000 ? await preparePhoto(file, true) : file;
+  const image = await preparePhoto(file, { label: true, captured: capturedPhotos.has(file) });
   const result = await api('/orders/' + order.id + '/label', {
     method: 'POST', body: image,
     headers: state.browserProcessing ? { 'x-confere-bytes': String(image.size) } : {},
@@ -439,7 +404,7 @@ async function readLabel(form, file, order, codes) {
       const portable = await import('/assets/portable.mjs');
       scan = (detailed = false) => portable.scanLabel(file, codes, { detailed, stillReviewing });
     } else {
-      const image = file.size > 15_000_000 ? await preparePhoto(file, true) : file;
+      const image = file.size > 15_000_000 ? await preparePhoto(file, { label: true, stamp: false }) : file;
       scan = () => api('/scan', { method: 'POST', body: image });
     }
     const data = await scan();
@@ -873,7 +838,7 @@ function attachments(order, notice, options = {}) {
         const { file, type, id } = queue[0];
         say(status, `Enviando e comprimindo ${file.name || (type === 'photo' ? 'foto' : 'vídeo')}…`);
         const portable = state.browserProcessing ? await import('/assets/portable.mjs') : null;
-        const body = type === 'photo' ? await preparePhoto(file) : portable ? await portable.prepareVideo(file) : file;
+        const body = type === 'photo' ? await preparePhoto(file, { captured: capturedPhotos.has(file) }) : portable ? await portable.prepareVideo(file) : file;
         const query = new URLSearchParams({ type, upload_id: id, name: file.name || (type === 'photo' ? 'Foto do produto' : 'Vídeo do produto') });
         if (options.draft) query.set('draft', '1');
         const headers = portable ? { 'x-confere-bytes': String(body.size) } : {};
@@ -1149,6 +1114,7 @@ capture.addEventListener('click', async () => {
       return;
     }
     capture.disabled = true;
+    const capturedAt = Date.now();
     const codes = detectedCodes;
     detectedCodes = undefined;
     const stream = cameraStream;
@@ -1173,7 +1139,9 @@ capture.addEventListener('click', async () => {
     if (!camera.open || cameraStream !== stream) return;
     camera.close();
     const filename = ({ label: 'Etiqueta.jpg', buyer: 'Nome do destinatário.jpg' })[captureType] || 'Foto do produto.jpg';
-    receive(new File([file], filename, { type: file.type || 'image/jpeg' }), codes);
+    const photo = new File([file], filename, { type: file.type || 'image/jpeg', lastModified: capturedAt });
+    capturedPhotos.add(photo);
+    receive(photo, codes);
   } catch {
     capture.disabled = false;
     say(status, 'Não foi possível capturar. Tente novamente.', true);

@@ -1,3 +1,4 @@
+import { imageCanvas } from './photo.mjs';
 import { evaluate, readWords, amazonNameCrop, shopeeNameCrop } from './ocr-layout.mjs';
 import { buyerFromCloseup, extractLabel, looksLikeBuyerName } from './label.mjs';
 
@@ -13,34 +14,6 @@ function loadScript(path) {
     }));
   }
   return scripts.get(path);
-}
-
-export async function imageCanvas(blob, max = Infinity) {
-  let image;
-  let objectURL;
-  try {
-    if (globalThis.createImageBitmap) {
-      try { image = await createImageBitmap(blob); } catch { /* Try the browser image decoder. */ }
-    }
-    if (!image) {
-      objectURL = URL.createObjectURL(blob);
-      image = new Image();
-      image.src = objectURL;
-      await image.decode();
-    }
-    const scale = Math.min(1, max / Math.max(image.width, image.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.width * scale));
-    canvas.height = Math.max(1, Math.round(image.height * scale));
-    const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: max !== Infinity });
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas;
-  } finally {
-    image?.close?.();
-    if (objectURL) URL.revokeObjectURL(objectURL);
-  }
 }
 
 let ocr;
