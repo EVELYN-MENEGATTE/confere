@@ -84,7 +84,16 @@
       <p class="message" role="status"></p>
     </form>
   </main>
-  <dialog id="camera"><div class="dialog-head"><h2>Capturar</h2><button type="button" class="icon-button" data-close="camera" aria-label="Fechar câmera" data-icon="x"></button></div><div class="dialog-body"><video muted playsinline autoplay></video><div class="camera-scan" hidden><p class="camera-hint">Enquadre a etiqueta inteira para ler o QR code ou o código de barras.</p><label><input type="checkbox" id="auto-capture" checked> Capturar automaticamente ao ler o código</label></div><p class="message" role="status"></p><button class="button primary" id="capture">Capturar</button></div></dialog>
+  <dialog id="camera">
+    <div class="dialog-head">
+      <h2>Capturar</h2>
+      <div class="camera-actions">
+        <button type="button" class="button outline" id="camera-flash" aria-pressed="false" disabled><span data-icon="flash"></span>Flash</button>
+        <button type="button" class="icon-button" data-close="camera" aria-label="Fechar câmera" data-icon="x"></button>
+      </div>
+    </div>
+    <div class="dialog-body"><video muted playsinline autoplay></video><div class="camera-scan" hidden><p class="camera-hint">Enquadre a etiqueta inteira para ler o QR code ou o código de barras.</p><label><input type="checkbox" id="auto-capture" checked> Capturar automaticamente ao ler o código</label></div><p class="message" role="status"></p><button class="button primary" id="capture">Capturar</button></div>
+  </dialog>
   <dialog id="viewer"><div class="dialog-head"><h2>Arquivo</h2><button type="button" class="icon-button" data-close="viewer" aria-label="Fechar arquivo" data-icon="x"></button></div><div class="dialog-body"></div></dialog>
   <template id="batch-flow">
     <div class="batch-flow">

@@ -17,6 +17,7 @@ const strokes = {
   filter: '<path d="M4 7h16M7 12h10m-7 5h4"/>',
   lock: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/>',
   camera: '<path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="14" r="3.2"/>',
+  flash: '<path d="m13 2-8 12h6l-1 8 9-12h-6z"/>',
   video: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>',
   download: '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
@@ -963,11 +964,43 @@ function detail(order, notice) {
 const camera = $('#camera');
 const preview = $('video', camera);
 const capture = $('#capture');
+const flash = $('#camera-flash');
 const automaticCapture = $('#auto-capture');
 let cameraStream, recorder, captureType, onCaptured, scanTimer, detectedCodes;
+function resetFlash(track) {
+  const torch = track?.getCapabilities?.().torch;
+  const supported = torch === true || (Array.isArray(torch) && torch.includes(true));
+  flash.disabled = !supported;
+  flash.setAttribute('aria-pressed', 'false');
+  flash.title = supported ? 'Ligar ou desligar o flash' : 'Flash indisponível nesta câmera';
+}
+
+flash.addEventListener('click', async () => {
+  const stream = cameraStream;
+  const track = stream?.getVideoTracks()[0];
+  if (!track || flash.disabled) return;
+  const enabled = flash.getAttribute('aria-pressed') !== 'true';
+  flash.disabled = true;
+  try {
+    try {
+      await track.applyConstraints({ advanced: [{ torch: enabled }] });
+      if (track.getSettings?.().torch === !enabled) throw new Error();
+    } catch {
+      await track.applyConstraints({ torch: { exact: enabled } });
+    }
+    if (track.getSettings?.().torch === !enabled) throw new Error();
+    if (camera.open && cameraStream === stream) flash.setAttribute('aria-pressed', String(enabled));
+  } catch {
+    if (camera.open && cameraStream === stream) say($('.message', camera), 'Não foi possível controlar o flash nesta câmera.', true);
+  } finally {
+    if (camera.open && cameraStream === stream) flash.disabled = false;
+  }
+});
+
 function stopCamera() {
   clearTimeout(scanTimer);
   detectedCodes = undefined;
+  resetFlash();
   if (recorder && recorder.state !== 'inactive') {
     recorder.ondataavailable = null;
     recorder.onstop = null;
@@ -1057,6 +1090,7 @@ async function scanCamera(stream, status) {
 async function openCamera(type, receive) {
   const field = type === 'tracking' || type === 'invoice_key';
   captureType = type;
+  resetFlash();
   onCaptured = receive;
   $('.camera-scan', camera).hidden = type !== 'label';
   if (type === 'label' || field) prepareScanSound();
@@ -1085,6 +1119,7 @@ async function openCamera(type, receive) {
     cameraStream = stream;
     preview.srcObject = stream;
     await preview.play();
+    resetFlash(stream.getVideoTracks()[0]);
     capture.disabled = false;
     say(status, field ? 'Enquadre o QR code ou o código de barras.' : type === 'buyer' ? 'Aproxime a câmera e enquadre somente o nome do destinatário.' : '');
     if (type === 'label' || field) void scanCamera(stream, status);

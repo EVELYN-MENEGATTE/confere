@@ -147,6 +147,9 @@ dialog::backdrop { background: #131525ab; }
 #camera { height: min(680px, calc(100vh - 20px)); height: min(680px, calc(100dvh - 20px)); max-height: none; overflow: hidden; }
 #camera[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 #camera .dialog-head { padding: 8px 12px; }
+.camera-actions { display: flex; align-items: center; flex: none; gap: 6px; }
+#camera-flash { min-height: 44px; padding: 6px 9px; }
+#camera-flash[aria-pressed="true"] { background: #fff1ce; border-color: #b76c12; color: #744100; }
 #camera .dialog-body { display: grid; grid-template-rows: minmax(0, 1fr) auto auto auto; gap: 7px; min-height: 0; padding: 9px 12px; }
 #camera video { height: 100%; min-height: 0; max-height: none; margin: 0; object-fit: contain; }
 #camera .message { margin: 0; line-height: 1.3; }
