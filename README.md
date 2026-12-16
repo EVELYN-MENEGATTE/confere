@@ -43,13 +43,15 @@ O painel tem uma conta definida pelo administrador e nenhuma tela de cadastro. A
 
 Para executar sem Docker, defina as variáveis no ambiente, rode `npm start` e use um proxy HTTPS. `CONFERE_DATA` define o diretório persistente. O servidor inclui o modelo português [tessdata_best 4.1.0](https://github.com/tesseract-ocr/tessdata_best/tree/4.1.0), sob licença Apache 2.0 em `server/tessdata/LICENSE`.
 
-### Armazenar arquivos no Supabase
+### Sincronizar mídias do computador com o Supabase
 
 1. Adicione `SUPABASE_URL` e `SUPABASE_SECRET_KEY` ao `.env`. Para projetos com chave legada, use `SUPABASE_SERVICE_ROLE_KEY` no lugar da chave secreta. Essas chaves ficam no servidor.
-2. Reinicie o serviço com `docker compose up -d`. O Confere cria o bucket privado `confere-media` no primeiro envio, se ele ainda não existir. Você pode escolher outro nome privado com `SUPABASE_BUCKET`.
-3. Novas fotos, etiquetas e vídeos são enviados ao bucket. O banco SQLite continua guardando os pedidos e a localização dos anexos. Os arquivos locais anteriores continuam acessíveis pelo volume. O prazo para exclusão também vale para arquivos no Supabase.
+2. Inicie o servidor com `docker compose up -d --build`. Para acessar do próprio computador, você pode definir `CONFERE_DOMAIN=http://localhost` no `.env` e abrir `http://localhost`. O Confere cria o bucket privado `confere-media` quando precisar enviar o primeiro arquivo. Você pode escolher outro bucket privado com `SUPABASE_BUCKET`.
+3. Fotos, etiquetas e vídeos são guardados no computador. Se o diretório local estiver indisponível ou sem espaço, o servidor envia o arquivo ao Supabase. Enquanto o Confere estiver rodando, ele verifica as cópias a cada minuto e tenta enviar ou baixar as que estiverem faltando. As mídias de pedidos anteriores entram nessa verificação. O prazo para exclusão vale para as duas cópias.
 
-O bucket e o projeto precisam admitir o tamanho dos vídeos enviados. Use o mesmo projeto e bucket ao trocar as credenciais de uma instalação que já enviou arquivos. Sem as variáveis do Supabase, os novos arquivos ficam no armazenamento local do servidor.
+O banco de pedidos e o espaço temporário de processamento precisam continuar disponíveis no computador. Para separar a capacidade das mídias da capacidade do banco, crie um diretório gravável pelo contêiner em outro disco, defina `CONFERE_MEDIA_PATH` no `.env` e inicie com `docker compose -f compose.yaml -f compose.media.yaml up -d --build`. Em uma instalação preexistente, copie as mídias locais para o novo diretório antes de trocar o caminho. Sem Docker, a variável equivalente é `CONFERE_MEDIA_DIR`.
+
+O bucket e o projeto precisam admitir o tamanho dos vídeos enviados. Use o mesmo projeto e bucket ao trocar as credenciais de uma instalação que já enviou arquivos. O banco SQLite desta instalação relaciona os pedidos às mídias que ela sincroniza. A instalação Cloudflare tem seu próprio banco de pedidos.
 
 ### Exportar a conferência
 

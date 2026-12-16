@@ -1,0 +1,8 @@
+services:
+  confere:
+    environment:
+      CONFERE_MEDIA_DIR: /app/media
+    volumes:
+      - type: bind
+        source: ${CONFERE_MEDIA_PATH:?Defina o diretório dedicado às mídias no computador}
+        target: /app/media

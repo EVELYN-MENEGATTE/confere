@@ -18,9 +18,10 @@ const renderPDF = fileURLToPath(new URL('./report.py', import.meta.url));
 const run = promisify(execFile);
 const demo = process.env.CONFERE_DEMO === '1';
 const root = resolve(process.env.CONFERE_DATA || (demo ? 'data/demo' : 'data/private'));
-const photos = join(root, 'media');
+const photos = resolve(process.env.CONFERE_MEDIA_DIR || join(root, 'media'));
 const staging = join(root, 'temp');
-for (const path of [root, photos, staging]) mkdirSync(path, { recursive: true, mode: 0o700 });
+for (const path of [root, staging]) mkdirSync(path, { recursive: true, mode: 0o700 });
+if (demo) mkdirSync(photos, { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(join(root, 'confere.sqlite'));
 db.exec(`
   PRAGMA foreign_keys = ON;
@@ -125,10 +126,15 @@ if (demo && !db.prepare("SELECT 1 FROM settings WHERE key='demo_seeded'").get())
 }
 
 async function removeOrder(id) {
-  const label = shippingByOrder.get(id);
-  if (label?.photo_id) await storage.remove(label.photo_id, 'photo');
-  for (const item of orderMedia.all(id)) await storage.remove(item.id, item.type);
-  db.prepare('DELETE FROM orders WHERE id=?').run(id);
+  const files = transaction(() => {
+    const items = orderMedia.all(id);
+    const label = shippingByOrder.get(id);
+    if (label?.photo_id) items.push({ id: label.photo_id, type: 'photo' });
+    for (const item of items) storage.retire(item.id, item.type);
+    db.prepare('DELETE FROM orders WHERE id=?').run(id);
+    return items;
+  });
+  for (const item of files) await storage.removeLocal(item.id, item.type);
 }
 
 let sweeping = false;
@@ -145,14 +151,22 @@ async function purge() {
   }
 }
 for (const entry of await readdir(staging)) await rm(join(staging, entry), { recursive: true, force: true });
-for (const file of await readdir(photos)) {
+for (const file of await readdir(photos).catch(() => [])) {
+  if (file.startsWith('.tmp-') && uuid.test(file.slice(5))) {
+    await rm(join(photos, file), { force: true }).catch(() => {});
+    continue;
+  }
   const id = file.replace(/\.(jpg|mp4)$/, '');
+  if (!uuid.test(id) || id === file) continue;
   if (!db.prepare('SELECT 1 FROM media WHERE id=? UNION ALL SELECT 1 FROM shipping_labels WHERE photo_id=?').get(id, id)) {
-    await rm(join(photos, file), { force: true });
+    await rm(join(photos, file), { force: true }).catch(() => {});
   }
 }
-await purge();
+void purge();
 setInterval(() => purge().catch(error => console.error('Falha na limpeza:', error.code || error.name)), 60_000).unref();
+const syncMedia = () => storage.sync().catch(error => console.error('Falha na sincronização:', error.code || error.name));
+void syncMedia();
+setInterval(syncMedia, 60_000).unref();
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -241,7 +255,7 @@ async function mediaResponse(req, res, id, type) {
   const close = () => controller.abort();
   res.once('close', close);
   try {
-    const response = await storage.fetchRemote(id, { method: req.method, range: req.headers.range, signal: controller.signal });
+    const response = await storage.fetchRemote(id, { type, method: req.method, range: req.headers.range, signal: controller.signal });
     if (!response) return await fileResponse(req, res, mediaPath(id, type), mediaMime(type), true);
     const headers = { 'content-type': mediaMime(type) };
     for (const header of ['content-length', 'content-range', 'accept-ranges']) {
@@ -460,8 +474,11 @@ const server = http.createServer(async (req, res) => {
         if (photo) {
           scanning.add(id);
           try {
-            await storage.remove(photo, 'photo');
-            db.prepare('UPDATE shipping_labels SET photo_id=NULL WHERE order_id=? AND photo_id=?').run(id, photo);
+            transaction(() => {
+              storage.retire(photo, 'photo');
+              db.prepare('UPDATE shipping_labels SET photo_id=NULL WHERE order_id=? AND photo_id=?').run(id, photo);
+            });
+            await storage.removeLocal(photo, 'photo');
           } finally { scanning.delete(id); }
         }
         return json(res, 200, { deleted: true });
@@ -483,12 +500,11 @@ const server = http.createServer(async (req, res) => {
           const previous = shippingByOrder.get(id)?.photo_id;
           const photoId = randomUUID();
           const staged = await storage.put(output, photoId, 'photo');
-          let priorRemote = false;
           try {
             transaction(() => {
               if (!lookup(id)) throw new RequestError(404, 'Pedido não encontrado.');
               storage.link(staged);
-              if (previous) priorRemote = storage.retire(previous);
+              if (previous) storage.retire(previous, 'photo');
               db.prepare(`
                 INSERT INTO shipping_labels (order_id, photo_id) VALUES (?, ?)
                 ON CONFLICT(order_id) DO UPDATE SET photo_id=excluded.photo_id
@@ -506,7 +522,7 @@ const server = http.createServer(async (req, res) => {
             throw error;
           }
           storage.finish(staged);
-          if (previous && !priorRemote) await storage.remove(previous, 'photo').catch(() => {});
+          if (previous) await storage.removeLocal(previous, 'photo');
           return { ...extracted, label_photo: photoId, review: { buyerUnclear: scan.review?.buyerUnclear === true } };
         });
         return json(res, 201, result);
@@ -590,8 +606,11 @@ const server = http.createServer(async (req, res) => {
     if (mediaId && req.method === 'DELETE') {
       const media = db.prepare('SELECT * FROM media WHERE id=? AND order_id=?').get(mediaId, id);
       if (media) {
-        await storage.remove(media.id, media.type);
-        db.prepare('DELETE FROM media WHERE id=?').run(media.id);
+        transaction(() => {
+          storage.retire(media.id, media.type);
+          db.prepare('DELETE FROM media WHERE id=?').run(media.id);
+        });
+        await storage.removeLocal(media.id, media.type);
       }
       return json(res, 200, { deleted: true });
     }
