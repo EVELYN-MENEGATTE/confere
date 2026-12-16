@@ -44,7 +44,7 @@ const brNum = new Intl.NumberFormat('pt-BR');
 const orderNumber = (order) => '#' + String(order.number).padStart(4, '0');
 const sizeLabel = (size) => size >= 1_000_000 ? `${(size / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${brNum.format(Math.ceil(size / 1000))} KB`;
 const labelFields = ['buyer', 'tracking', 'invoice_key', 'order_ref', 'postal_code', 'platform'];
-const needsConfirmation = order => labelFields.some(key => !order[key]?.trim());
+const needsConfirmation = order => !order.tracking?.trim();
 const capturedPhotos = new WeakSet();
 const attachmentCount = (order) => order.media.length + Number(Boolean(order.label_photo));
 const state = { view: 'overview', orderTab: 'ready', records: [], demo: false, passwordLogin: true, browserProcessing: false, locked: true, pending: 0 };
@@ -245,7 +245,7 @@ function releaseLabelPreview(form) {
 function updateCompleteness(form) {
   $('.buyer-closeup', form).hidden = Boolean(form.elements.buyer.value.trim());
   const status = $('.order-completeness', form);
-  say(status, needsConfirmation(payload(form)) ? 'Com campos em branco, este pedido ficará em Pendentes.' : '');
+  say(status, form.elements.tracking.value.trim() ? '' : 'Leia ou digite o código de rastreio para salvar.');
 }
 
 async function readBuyerCloseup(form, file) {
@@ -393,7 +393,7 @@ async function readLabel(form, file, order, codes) {
         field.value = data[key] || '';
         filled[key] = field.value;
       }
-      if (key !== 'platform') field.classList.toggle('needs-review', !field.value.trim());
+      if (key === 'tracking') field.classList.toggle('needs-review', !field.value.trim());
     }
     form.previousScan = filled;
     updateCompleteness(form);
@@ -422,7 +422,7 @@ async function readLabel(form, file, order, codes) {
     const useReadName = $('button', buyerReview);
     const differentName = Boolean(data.buyer && data.buyer !== buyer.value);
     const uncertainName = Boolean(data.review?.buyerUnclear && data.buyer === buyer.value);
-    buyer.classList.toggle('needs-review', !buyer.value.trim() || uncertainName);
+    buyer.classList.toggle('needs-review', uncertainName);
     buyerReview.hidden = !differentName && !uncertainName;
     useReadName.hidden = !differentName;
     useReadName.dataset.buyer = differentName ? data.buyer : '';
@@ -430,22 +430,22 @@ async function readLabel(form, file, order, codes) {
       ? `Nome lido na nova imagem: ${data.buyer}`
       : uncertainName ? 'Confira a grafia do nome na etiqueta.' : '');
     if (labelFields.some(key => data[key])) void playScanSound();
-    if (!needsConfirmation(payload(form))) {
+    if (!labelFields.some(key => !form.elements[key].value.trim())) {
       say(status, 'Leitura concluída. Confira os dados antes de salvar.');
       return;
     }
-    say(status, 'Segunda leitura em andamento. Você já pode conferir e salvar.');
+    say(status, 'Segunda leitura em andamento. Você já pode conferir os dados.');
     void scan(true).then(extra => {
       if (!stillReviewing()) return;
       applyReading(extra, true);
       say(status, needsConfirmation(payload(form))
-        ? 'Ainda faltam campos. Você pode completar agora ou salvar em Pendentes.'
+        ? 'Rastreio não encontrado. Leia o código de barras ou digite o número para salvar.'
         : 'Leitura concluída. Confira os dados antes de salvar.');
     }).catch(() => {
-      if (stillReviewing()) say(status, 'A segunda leitura falhou. Você pode preencher os dados ou salvar em Pendentes.');
+      if (stillReviewing()) say(status, 'A segunda leitura falhou. Você pode preencher os dados manualmente.');
     });
   } catch {
-    if (stillReviewing()) say(status, 'Não foi possível ler a etiqueta. Você pode preencher os dados ou salvar em Pendentes.', true);
+    if (stillReviewing()) say(status, 'Não foi possível ler a etiqueta. Você pode preencher os dados manualmente.', true);
   } finally {
     delete form.dataset.scanning;
   }
@@ -482,9 +482,12 @@ function makeForm(order, saved, batch = null) {
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (form.dataset.scanning || form.dataset.saving) return;
+    if (form.dataset.scanning || form.dataset.saving || (batch && batch.step !== 3)) return;
+    const tracking = form.elements.tracking;
+    tracking.value = tracking.value.trim();
+    if (!tracking.reportValidity()) return;
     if (batch) {
-      if (batch.step === 3) await batch.save(payload(form), event.submitter?.value !== 'finish');
+      await batch.save(payload(form), event.submitter?.value !== 'finish');
       return;
     }
     const button = $('button[type="submit"]', form);

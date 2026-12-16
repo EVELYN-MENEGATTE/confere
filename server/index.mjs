@@ -376,7 +376,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/api/orders' && req.method === 'POST') {
       const body = await readJSON(req);
       const { buyer, address, invoice, tracking, qr, ocr } = fields(body);
-      if (!buyer) throw new RequestError(400, 'Informe o nome do comprador.');
+      if (!tracking) throw new RequestError(400, 'Informe o código de rastreio.');
       const id = randomUUID();
       const now = Date.now();
       transaction(() => {
@@ -412,6 +412,7 @@ const server = http.createServer(async (req, res) => {
         if (scanning.has(id)) throw new RequestError(409, 'Aguarde a leitura da etiqueta.');
         if (uploads.get(id)) throw new RequestError(409, 'Aguarde o envio das mídias.');
         const { buyer, address, invoice, tracking, qr, ocr } = fields({ ...row, ...input });
+        if (!tracking) throw new RequestError(400, 'Informe o código de rastreio.');
         const now = Date.now();
         transaction(() => {
           const { value } = nextNumber.get('number');
@@ -630,6 +631,7 @@ const server = http.createServer(async (req, res) => {
         await removeOrder(id);
         return json(res, 200, { deleted: true });
       }
+      if (!tracking) throw new RequestError(400, 'Informe o código de rastreio.');
       transaction(() => {
         db.prepare('UPDATE orders SET buyer=?, address=?, invoice=?, tracking=?, qr=?, ocr=?, expires_at=? WHERE id=?')
           .run(buyer, address, invoice, tracking, qr, ocr, expires, id);
